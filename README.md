@@ -90,7 +90,7 @@ sh scripts/install.sh ./bin/hardenora
 CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/hardenora ./cmd/hardenora
 ```
 
-Go 1.26.10 is the toolchain (`go.mod`). The language version is 1.26.8.
+Go 1.26.12 is the toolchain (`go.mod`). The language version is 1.26.8.
 `CGO_ENABLED=0` produces a static Linux binary. ARM64:
 
 ```bash

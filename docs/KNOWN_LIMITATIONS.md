@@ -23,10 +23,9 @@
 - RPM packaging is blocked because `rpmbuild` is not installed. `dpkg-deb`
   is installed, but this workspace filesystem reports directory mode 777 and
   `dpkg-deb` refused to build. No deb was produced.
-- govulncheck v1.11.0 against toolchain go1.26.10 reported no called
-  vulnerabilities. Six module findings were not reachable from this code.
-  The earlier go1.26.8 scan did call two standard-library issues
-  (GO-2026-6809, GO-2026-6607); the toolchain pin moves the build to 1.26.10.
+- govulncheck v1.11.0 against toolchain go1.26.10 called four
+  standard-library issues fixed in go1.26.12. The toolchain pin is now
+  go1.26.12. A scan on that toolchain reported no vulnerabilities.
 - The score is a weighted pass/fail heuristic. It is not a certification.
 - Apache-2.0 is the working license and still needs the owner's confirmation
   before a public release.

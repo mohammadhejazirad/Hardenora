@@ -11,7 +11,7 @@ SSH، فایروال، پکیج، سرویس و احراز هویت اعمال �
 
 ## ساخت
 
-Go 1.26.10 روی همین محیط برای ساخت استفاده می‌شود (`toolchain` در `go.mod`):
+Go 1.26.12 روی همین محیط برای ساخت استفاده می‌شود (`toolchain` در `go.mod`):
 
 ```bash
 CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/hardenora ./cmd/hardenora
