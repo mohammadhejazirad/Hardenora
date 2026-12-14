@@ -1,0 +1,25 @@
+# نصب
+
+نصب Hardenora هیچ هاردنینگی انجام نمی‌دهد.
+
+```bash
+CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/hardenora ./cmd/hardenora
+sh scripts/install.sh ./bin/hardenora
+```
+
+برای سرور بدون اینترنت، فایل اجرایی و در صورت وجود `SHA256SUMS` را کپی کنید
+و همان اسکریپت را اجرا کنید. اسکریپت معماری، سیستم‌عامل و ELF بودن فایل را
+بررسی می‌کند.
+
+حذف:
+
+```bash
+sh scripts/uninstall.sh
+```
+
+این کار فقط فایل اجرایی را برمی‌دارد. تنظیمات sysctl و پوشه وضعیت پاک
+نمی‌شوند. `HARDENORA_PURGE=yes` فقط داده‌های محلی Hardenora را حذف می‌کند و
+سیستم را به حالت قبل برنمی‌گرداند.
+
+امضای انتشار بدون کلید پیکربندی‌شده ساخته نمی‌شود. `scripts/sign-release.sh`
+در نبود کلید با کد ۲ خارج می‌شود.

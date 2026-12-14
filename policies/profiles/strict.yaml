@@ -1,0 +1,6 @@
+schema_version: 1
+profile: strict
+roles:
+  - general
+connectivity: offline
+description: Stricter audit expectations. Strict never applies host changes automatically.

@@ -1,0 +1,8 @@
+schema_version: 1
+profile: custom
+roles:
+  - web
+connectivity: offline
+remediate:
+  - KRN-001
+description: Example custom policy. Only listed low-risk rules may be applied, and only after a matching plan.

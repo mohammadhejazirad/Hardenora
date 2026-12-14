@@ -1,0 +1,6 @@
+schema_version: 1
+profile: basic
+roles:
+  - general
+connectivity: offline
+description: Audit and manual review. Basic never applies host changes.
