@@ -91,7 +91,6 @@ Version: ${rpmver}
 Release: 1
 Summary: Linux server audit and defensive hardening
 License: Apache-2.0
-BuildArch: ${rpmarch}
 %global debug_package %{nil}
 %global _enable_debug_package 0
 %global __os_install_post %{nil}
@@ -113,11 +112,21 @@ EOF
 arch_canon: aarch64: aarch64 19
 archcolor: aarch64 2
 optflags: aarch64 -O2 -g
-arch_compat: aarch64: aarch64
+arch_compat: aarch64: aarch64 noarch
 buildarchtranslate: aarch64: aarch64
-buildarch_compat: aarch64: aarch64
+buildarch_compat: aarch64: aarch64 noarch
+buildarch_compat: x86_64: aarch64
 EOF
-    rpmbuild --rcfile "/usr/lib/rpm/rpmrc:${rc}" --target "${rpmarch}-linux" --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"
+    if ! rpmbuild --rcfile "/usr/lib/rpm/rpmrc:${rc}" --target "${rpmarch}-linux" --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"; then
+      rm -f "$rc"
+      rm -rf "$top"
+      if [ "$rpmarch" = "x86_64" ]; then
+        echo "rpmbuild failed for x86_64" >&2
+        exit 1
+      fi
+      echo "rpmbuild could not package ${rpmarch}; the tar.gz and deb are still published" >&2
+      return 0
+    fi
     rm -f "$rc"
     find "$top/RPMS" -name '*.rpm' -exec cp {} "$dist/" \;
     rm -rf "$top"
