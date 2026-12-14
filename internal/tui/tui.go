@@ -51,6 +51,7 @@ type screen int
 
 const (
 	screenOverview screen = iota
+	screenDashboard
 	screenAudit
 	screenFindings
 	screenProfiles
@@ -86,6 +87,11 @@ type Model struct {
 	filter   string
 	view     viewport.Model
 	status   string
+	dash     dashSample
+	dashOK   bool
+	dashGen  int
+	cpuPrev  cpuSnap
+	netPrev  map[string]netCtr
 }
 
 type discoveredMsg struct {
@@ -110,6 +116,7 @@ var menu = []struct {
 	label  string
 	screen screen
 }{
+	{"📈", "Live Dashboard", screenDashboard},
 	{"🏠", "Overview", screenOverview},
 	{"🔍", "Security Audit", screenAudit},
 	{"📌", "Findings", screenFindings},
@@ -142,17 +149,24 @@ func New(svc app.Service, opt Options) Model {
 		view:    viewport.New(viewport.WithWidth(40), viewport.WithHeight(8)),
 		width:   100,
 		height:  32,
+		screen:  screenDashboard,
+		dashGen: 1,
+		netPrev: map[string]netCtr{},
 	}
 }
 
 func (m Model) Init() tea.Cmd {
 	svc := m.svc
-	return func() tea.Msg {
+	discover := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		snap, err := svc.Discover(ctx)
 		return discoveredMsg{snap: snap, err: err}
 	}
+	if m.screen != screenDashboard {
+		return discover
+	}
+	return tea.Batch(discover, readDash(m.dashGen, m.cpuPrev, m.netPrev, time.Time{}), scheduleDash(m.dashGen))
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -203,6 +217,23 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.view.SetContent(planText(msg.plan, !m.noColor))
 		m.status = "Plan ready"
 		return m, nil
+	case dashTickMsg:
+		if msg.gen != m.dashGen || m.screen != screenDashboard {
+			return m, nil
+		}
+		return m, tea.Batch(readDash(m.dashGen, m.cpuPrev, m.netPrev, m.dash.at), scheduleDash(m.dashGen))
+	case dashMsg:
+		if msg.gen != m.dashGen || m.screen != screenDashboard {
+			return m, nil
+		}
+		if m.dashOK && msg.sample.at.Before(m.dash.at) {
+			return m, nil
+		}
+		m.dash = msg.sample
+		m.dashOK = true
+		m.cpuPrev = msg.prev
+		m.netPrev = msg.net
+		return m, nil
 	case spinner.TickMsg:
 		if !m.busy {
 			return m, nil
@@ -251,12 +282,15 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m.searchOn = false
 		m.screen = screenOverview
+		m.dashGen++
 	case "/":
 		m.searchOn = true
 		m.screen = screenFindings
+		m.dashGen++
 		return m, nil
 	case "?":
 		m.screen = screenSettings
+		m.dashGen++
 		for i, item := range menu {
 			if item.screen == screenSettings {
 				m.cursor = i
@@ -270,8 +304,11 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) open(s screen) (tea.Model, tea.Cmd) {
+	m.dashGen++
 	m.screen = s
 	switch s {
+	case screenDashboard:
+		return m, tea.Batch(readDash(m.dashGen, m.cpuPrev, m.netPrev, m.dash.at), scheduleDash(m.dashGen))
 	case screenAudit:
 		if m.busy {
 			return m, nil
@@ -364,8 +401,14 @@ func (m Model) footer() string {
 		return m.paint(lipgloss.NewStyle().Foreground(colorGold), text)
 	}
 	text := "Up/Down move    Enter select    / filter    ? help    q quit"
+	if m.screen == screenDashboard {
+		text = "Live refresh 1s    Up/Down move    Enter select    q quit"
+	}
 	if !m.noColor {
 		text = "⬆️⬇️  move     ⏎  select     /  filter     ?  help     q  quit"
+		if m.screen == screenDashboard {
+			text = "🔄  live 1s     ⬆️⬇️  move     ⏎  select     q  quit"
+		}
 	}
 	return m.paint(lipgloss.NewStyle().Foreground(colorMuted), text)
 }
@@ -435,6 +478,8 @@ func (m Model) menuView() string {
 func (m Model) body() string {
 	var title, text string
 	switch m.screen {
+	case screenDashboard:
+		title, text = m.screenTitle("📈", "LIVE DASHBOARD"), m.dashboardText()
 	case screenOverview:
 		title, text = m.screenTitle("🏠", "SECURITY OVERVIEW"), m.overview()
 	case screenAudit:

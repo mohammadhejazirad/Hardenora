@@ -15,6 +15,11 @@ every menu row and screen title. The English label stays next to the icon.
 `--no-color` or `NO_COLOR` prints the same screens as ASCII, without icons
 or ANSI color. Narrow terminals stack the menu above the body.
 
-Screens: Overview, Security Audit, Findings, Profiles & Roles, Hardening
-Plan, Apply & Verify, Recovery, Reports & History, SSH, Firewall, Web,
-Database, Containers, Settings & Help.
+Screens: Live Dashboard, Overview, Security Audit, Findings, Profiles &
+Roles, Hardening Plan, Apply & Verify, Recovery, Reports & History, SSH,
+Firewall, Web, Database, Containers, Settings & Help.
+
+Live Dashboard is the first screen. It refreshes every second while it is
+open and stops when you leave it. The numbers come from local host counters
+(CPU, memory, swap, disks, uptime, load, and local addresses). It does not
+probe the network and it does not change the host.
