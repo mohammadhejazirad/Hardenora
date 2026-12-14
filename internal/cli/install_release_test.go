@@ -27,7 +27,7 @@ func TestSemverScriptAgreesWithReleaseCompare(t *testing.T) {
 		{"1.0.1", "1.0.0"},
 	}
 	for _, pair := range pairs {
-		out, err := exec.Command(script, "compare", pair[0], pair[1]).Output()
+		out, err := exec.Command("sh", script, "compare", pair[0], pair[1]).Output()
 		if err != nil {
 			t.Fatalf("%v %s", err, out)
 		}
@@ -44,7 +44,13 @@ func TestSemverScriptAgreesWithReleaseCompare(t *testing.T) {
 
 func TestInstallerRefusesReleaseWithoutTrustKey(t *testing.T) {
 	dir := t.TempDir()
-	cmd := exec.Command("sh", filepath.Join(repoRoot(t), "scripts", "install.sh"))
+	// Use an isolated copy without a trust root, even after the repository
+	// receives its official release public key.
+	script := filepath.Join(dir, "install.sh")
+	if err := os.WriteFile(script, mustRead(t, filepath.Join(repoRoot(t), "scripts", "install.sh")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", script)
 	cmd.Env = append(os.Environ(), "HOME="+dir, "DEST="+filepath.Join(dir, "hardenora"))
 	out, err := cmd.CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "No trusted release public key is configured") {
