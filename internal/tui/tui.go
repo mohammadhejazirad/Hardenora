@@ -106,34 +106,42 @@ type planMsg struct {
 }
 
 var menu = []struct {
+	icon   string
 	label  string
 	screen screen
 }{
-	{"Overview", screenOverview},
-	{"Security Audit", screenAudit},
-	{"Findings", screenFindings},
-	{"Profiles & Roles", screenProfiles},
-	{"Hardening Plan", screenPlan},
-	{"Apply & Verify", screenApply},
-	{"Recovery", screenRecovery},
-	{"Reports & History", screenReports},
-	{"SSH Security", screenSSH},
-	{"Firewall Security", screenFirewall},
-	{"Web Security", screenWeb},
-	{"Database Security", screenDatabase},
-	{"Container Security", screenContainer},
-	{"Settings & Help", screenSettings},
+	{"🏠", "Overview", screenOverview},
+	{"🔍", "Security Audit", screenAudit},
+	{"📌", "Findings", screenFindings},
+	{"🎭", "Profiles & Roles", screenProfiles},
+	{"📝", "Hardening Plan", screenPlan},
+	{"🛠️", "Apply & Verify", screenApply},
+	{"♻️", "Recovery", screenRecovery},
+	{"📊", "Reports & History", screenReports},
+	{"🔑", "SSH Security", screenSSH},
+	{"🛡️", "Firewall Security", screenFirewall},
+	{"🌐", "Web Security", screenWeb},
+	{"🗄️", "Database Security", screenDatabase},
+	{"📦", "Container Security", screenContainer},
+	{"⚙️", "Settings & Help", screenSettings},
 }
 
 // New builds a model. Inventory loads from Init.
 func New(svc app.Service, opt Options) Model {
+	spin := spinner.New(spinner.WithSpinner(spinner.Line))
+	if !opt.NoColor {
+		spin = spinner.New(
+			spinner.WithSpinner(spinner.Line),
+			spinner.WithStyle(lipgloss.NewStyle().Foreground(colorGold)),
+		)
+	}
 	return Model{
 		svc:     svc,
 		noColor: opt.NoColor,
-		spin:    spinner.New(spinner.WithSpinner(spinner.Line)),
+		spin:    spin,
 		view:    viewport.New(viewport.WithWidth(40), viewport.WithHeight(8)),
-		width:   80,
-		height:  24,
+		width:   100,
+		height:  32,
 	}
 }
 
@@ -179,7 +187,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.audit = &msg.res
 		m.screen = screenFindings
 		m.status = "Audit finished"
-		m.view.SetContent(findingsText(msg.res, m.filter))
+		m.view.SetContent(findingsText(msg.res, m.filter, !m.noColor))
 		return m, nil
 	case planMsg:
 		if msg.gen != m.gen {
@@ -192,7 +200,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.plan = &msg.plan
 		m.screen = screenPlan
-		m.view.SetContent(planText(msg.plan))
+		m.view.SetContent(planText(msg.plan, !m.noColor))
 		m.status = "Plan ready"
 		return m, nil
 	case spinner.TickMsg:
@@ -217,7 +225,7 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.filter += key
 		}
 		if m.audit != nil {
-			m.view.SetContent(findingsText(*m.audit, m.filter))
+			m.view.SetContent(findingsText(*m.audit, m.filter, !m.noColor))
 		}
 		return m, nil
 	}
@@ -249,6 +257,12 @@ func (m Model) onKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "?":
 		m.screen = screenSettings
+		for i, item := range menu {
+			if item.screen == screenSettings {
+				m.cursor = i
+				break
+			}
+		}
 	case "tab":
 		m.cursor = (m.cursor + 1) % len(menu)
 	}
@@ -273,7 +287,7 @@ func (m Model) open(s screen) (tea.Model, tea.Cmd) {
 		return m, m.runPlan()
 	case screenFindings:
 		if m.audit != nil {
-			m.view.SetContent(findingsText(*m.audit, m.filter))
+			m.view.SetContent(findingsText(*m.audit, m.filter, !m.noColor))
 		}
 	case screenSSH:
 		m.view.SetContent(m.categoryText("ssh"))
@@ -333,14 +347,27 @@ func (m Model) render() string {
 	} else {
 		main = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	}
-	foot := "Up/Down move  Enter select  / filter  ? help  q quit"
+	foot := m.footer()
+	return head + "\n" + main + "\n" + foot
+}
+
+func (m Model) footer() string {
 	if m.busy {
-		foot = strings.TrimSpace(m.spin.View() + " " + m.status)
+		text := strings.TrimSpace(m.spin.View() + " " + m.status)
+		return m.paint(lipgloss.NewStyle().Foreground(colorGold), text)
 	}
-	if m.noColor {
-		return head + "\n" + main + "\n" + foot
+	if m.searchOn {
+		text := "Filter: " + m.filter + "    Esc closes    type to match rule id, title, or status"
+		if !m.noColor {
+			text = "🔎  " + text
+		}
+		return m.paint(lipgloss.NewStyle().Foreground(colorGold), text)
 	}
-	return head + "\n" + main + "\n" + lipgloss.NewStyle().Faint(true).Render(foot)
+	text := "Up/Down move    Enter select    / filter    ? help    q quit"
+	if !m.noColor {
+		text = "⬆️⬇️  move     ⏎  select     /  filter     ?  help     q  quit"
+	}
+	return m.paint(lipgloss.NewStyle().Foreground(colorMuted), text)
 }
 
 func (m Model) header() string {
@@ -354,65 +381,136 @@ func (m Model) header() string {
 		}
 		osName = fmt.Sprintf("%s | %s | %s", name, m.snap.Arch, m.snap.ApplyPolicy)
 	}
-	text := fmt.Sprintf("HARDENORA  v%s  | Linux Server Security\n%s | %s | Mode: Read-only", version.Version, osName, support)
+	title := fmt.Sprintf("HARDENORA  v%s  | Linux Server Security", version.Version)
+	meta := fmt.Sprintf("%s | %s | Mode: Read-only", osName, support)
 	if m.noColor {
-		return text
+		return title + "\n" + meta
 	}
-	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#E7E1D5")).Render(text)
+	title = "🛡️  " + title
+	meta = "🖥️  " + meta
+	block := lipgloss.NewStyle().Bold(true).Foreground(colorGold).Render(title) + "\n" +
+		lipgloss.NewStyle().Foreground(colorPaper).Render(meta)
+	return lipgloss.NewStyle().
+		Background(colorBar).
+		Padding(0, 1).
+		Width(max(20, m.width)).
+		Render(block)
 }
 
 func (m Model) menuView() string {
 	var b strings.Builder
-	b.WriteString("MAIN MENU\n")
+	heading := "MAIN MENU"
+	if !m.noColor {
+		heading = "📂  MAIN MENU"
+	}
+	b.WriteString(m.paint(lipgloss.NewStyle().Bold(true).Foreground(colorGold), heading))
+	b.WriteByte('\n')
+	inner := max(16, m.menuWidth()-4)
 	for i, item := range menu {
+		label := item.label
 		prefix := "  "
+		if !m.noColor {
+			label = item.icon + "  " + item.label
+		}
 		if i == m.cursor {
 			prefix = "> "
+			if !m.noColor {
+				prefix = "▸ "
+			}
 		}
-		fmt.Fprintf(&b, "%s%s\n", prefix, item.label)
+		line := prefix + label
+		if m.noColor {
+			fmt.Fprintf(&b, "%s\n", line)
+			continue
+		}
+		row := lipgloss.NewStyle().Foreground(colorPaper).Width(inner)
+		if i == m.cursor {
+			row = row.Bold(true).Foreground(colorGold).Background(colorSelect)
+		}
+		fmt.Fprintf(&b, "%s\n", row.Render(line))
 	}
-	return b.String()
+	return m.frame(m.menuWidth(), m.panelHeight(), strings.TrimRight(b.String(), "\n"))
 }
 
 func (m Model) body() string {
+	var title, text string
 	switch m.screen {
 	case screenOverview:
-		return m.overview()
+		title, text = m.screenTitle("🏠", "SECURITY OVERVIEW"), m.overview()
 	case screenAudit:
+		title = m.screenTitle("🔍", "SECURITY AUDIT")
 		if m.busy {
-			return "Security audit is running. This does not change the host."
+			text = "Security audit is running. This does not change the host."
+		} else {
+			text = "Press Enter to run a read-only audit."
 		}
-		return "Press Enter to run a read-only audit."
-	case screenFindings, screenSSH, screenFirewall, screenWeb, screenDatabase, screenContainer:
-		if m.audit == nil && m.screen == screenFindings {
-			return "No audit yet. Run Security Audit first. Counts stay unknown until then."
-		}
-		return m.view.View()
-	case screenProfiles:
-		return "Profile: balanced (default)\nRoles: general\nBalanced can plan reversible kernel protections.\nStrict and basic do not apply changes.\nSSH, firewall, packages, and service restarts stay manual."
-	case screenPlan:
-		if m.plan == nil {
-			return "Press Enter to build a plan. Planning does not change the host."
-		}
-		return m.view.View()
-	case screenApply:
-		return "Apply uses the same executor as the CLI.\nRun a reviewed plan with:\n  sudo hardenora apply --plan ./plan.json\nValidate without writing:\n  sudo hardenora apply --plan ./plan.json --dry-run\n--yes does not bypass SSH or firewall guards.\nThis screen does not invoke a root shell."
-	case screenRecovery:
-		return "Rollback is performed by the CLI so recovery does not depend on this session.\n  sudo hardenora rollback TRANSACTION --dry-run\n  sudo hardenora rollback TRANSACTION\nBackups under the state directory are kept."
-	case screenReports:
+	case screenFindings:
+		title = m.screenTitle("📌", "FINDINGS")
 		if m.audit == nil {
-			return "No audit is stored in this session yet."
+			text = "No audit yet. Run Security Audit first. Counts stay unknown until then."
+		} else {
+			text = m.view.View()
 		}
-		return fmt.Sprintf("Latest audit %s\nScore: %s\nCritical open: %d\nA score of 100 is not a certification.", m.audit.AuditID, m.audit.Score.Display, m.audit.Score.CriticalOpen)
+	case screenSSH:
+		title, text = m.screenTitle("🔑", "SSH SECURITY"), m.storedBody("ssh")
+	case screenFirewall:
+		title, text = m.screenTitle("🛡️", "FIREWALL SECURITY"), m.storedBody("firewall")
+	case screenWeb:
+		title, text = m.screenTitle("🌐", "WEB SECURITY"), m.storedBody("web")
+	case screenDatabase:
+		title, text = m.screenTitle("🗄️", "DATABASE SECURITY"), m.storedBody("database")
+	case screenContainer:
+		title, text = m.screenTitle("📦", "CONTAINER SECURITY"), m.storedBody("containers")
+	case screenProfiles:
+		title = m.screenTitle("🎭", "PROFILES & ROLES")
+		text = "Profile: balanced (default)\nRoles: general\nBalanced can plan reversible kernel protections.\nStrict and basic do not apply changes.\nSSH, firewall, packages, and service restarts stay manual."
+	case screenPlan:
+		title = m.screenTitle("📝", "HARDENING PLAN")
+		if m.plan == nil {
+			text = "Press Enter to build a plan. Planning does not change the host."
+		} else {
+			text = m.view.View()
+		}
+	case screenApply:
+		title = m.screenTitle("🛠️", "APPLY & VERIFY")
+		text = "Apply uses the same executor as the CLI.\nRun a reviewed plan with:\n  sudo hardenora apply --plan ./plan.json\nValidate without writing:\n  sudo hardenora apply --plan ./plan.json --dry-run\n--yes does not bypass SSH or firewall guards.\nThis screen does not invoke a root shell."
+	case screenRecovery:
+		title = m.screenTitle("♻️", "RECOVERY")
+		text = "Rollback is performed by the CLI so recovery does not depend on this session.\n  sudo hardenora rollback TRANSACTION --dry-run\n  sudo hardenora rollback TRANSACTION\nBackups under the state directory are kept."
+	case screenReports:
+		title = m.screenTitle("📊", "REPORTS & HISTORY")
+		if m.audit == nil {
+			text = "No audit is stored in this session yet."
+		} else {
+			text = fmt.Sprintf("Latest audit %s\nScore: %s\nCritical open: %d\nA score of 100 is not a certification.", m.audit.AuditID, m.audit.Score.Display, m.audit.Score.CriticalOpen)
+		}
 	case screenSettings:
+		title = m.screenTitle("⚙️", "SETTINGS & HELP")
 		color := "on"
 		if m.noColor {
 			color = "off"
 		}
-		return "Settings and help\nColor: " + color + "\nOffline audit is the default. Network checks are opt-in.\nKeys: arrows or j/k, Enter, Tab, /, Esc, ?, q.\nMinimum layout is 80x24. Narrow terminals stack the menu."
+		text = "Color: " + color + "\nIcons are decorative. Every action keeps its English name.\nOffline audit is the default. Network checks are opt-in.\nKeys: arrows or j/k, Enter, Tab, /, Esc, ?, q.\nMinimum layout is 80x24. Narrow terminals stack the menu.\n--no-color prints the same screens without icons or ANSI color."
 	default:
 		return ""
 	}
+	return m.panel(title, text)
+}
+
+func (m Model) screenTitle(icon, name string) string {
+	if m.noColor {
+		return name
+	}
+	return icon + "  " + name
+}
+
+func (m Model) panel(title, text string) string {
+	body := m.paint(lipgloss.NewStyle().Bold(true).Foreground(colorGold), title) + "\n" + text
+	box := m.frame(m.bodyWidth(), m.panelHeight(), body)
+	if m.noColor || m.width < 80 {
+		return box
+	}
+	return lipgloss.NewStyle().MarginLeft(1).Render(box)
 }
 
 func (m Model) overview() string {
@@ -428,8 +526,38 @@ func (m Model) overview() string {
 		last = m.audit.GeneratedAt.Format(time.RFC3339)
 		critical = fmt.Sprintf("%d", m.audit.Score.CriticalOpen)
 	}
-	return fmt.Sprintf("SECURITY OVERVIEW\nLast audit: %s\nCritical findings: %s\nSupport: %s\nApply: %s\nKernel: %s\nPackage manager: %s\nService manager: %s\n%s",
-		last, critical, m.snap.Support, m.snap.ApplyPolicy, m.snap.Kernel, m.snap.PackageManager, m.snap.ServiceManager, m.snap.SupportReason)
+	rows := []struct{ icon, label, value string }{
+		{"🕒", "Last audit", last},
+		{"🚨", "Critical findings", critical},
+		{"📋", "Support", m.snap.Support},
+		{"🔒", "Apply", m.snap.ApplyPolicy},
+		{"🧠", "Kernel", m.snap.Kernel},
+		{"📦", "Package manager", m.snap.PackageManager},
+		{"⚙️", "Service manager", m.snap.ServiceManager},
+	}
+	var b strings.Builder
+	for _, row := range rows {
+		label := row.label
+		if !m.noColor {
+			label = row.icon + "  " + row.label
+		}
+		fmt.Fprintf(&b, "%s: %s\n", label, row.value)
+	}
+	if m.snap.SupportReason != "" {
+		reason := m.snap.SupportReason
+		if !m.noColor {
+			reason = "ℹ️  " + reason
+		}
+		fmt.Fprintf(&b, "%s", reason)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func (m Model) storedBody(category string) string {
+	if m.audit == nil {
+		return "No audit yet. Run Security Audit to populate " + category + " findings."
+	}
+	return m.view.View()
 }
 
 func (m Model) categoryText(category string) string {
@@ -441,7 +569,7 @@ func (m Model) categoryText(category string) string {
 		if f.Category != category {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s] %s %s\n", f.Status, f.RuleID, f.Title)
+		fmt.Fprintf(&b, "%s %s %s %s\n", markStatus(f.Status, !m.noColor), f.RuleID, f.Title, markSeverity(f.Severity, !m.noColor))
 	}
 	if b.Len() == 0 {
 		return "No " + category + " findings in the latest audit."
@@ -449,34 +577,48 @@ func (m Model) categoryText(category string) string {
 	return b.String()
 }
 
-func findingsText(res audit.Result, filter string) string {
+func findingsText(res audit.Result, filter string, color bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Score: %s   Critical: %d\n", res.Score.Display, res.Score.CriticalOpen)
+	score := fmt.Sprintf("Score: %s   Critical: %d", res.Score.Display, res.Score.CriticalOpen)
+	if color {
+		score = "📊  " + score
+	}
+	fmt.Fprintf(&b, "%s\n", score)
 	filter = strings.ToLower(filter)
 	for _, f := range res.Findings {
 		line := f.Status + " " + f.RuleID + " " + f.Title + " " + f.Severity
 		if filter != "" && !strings.Contains(strings.ToLower(line), filter) {
 			continue
 		}
-		fmt.Fprintf(&b, "[%s] %s %s (%s)\n", f.Status, f.RuleID, f.Title, f.Severity)
+		fmt.Fprintf(&b, "%s  %s  %s  %s\n", markStatus(f.Status, color), f.RuleID, f.Title, markSeverity(f.Severity, color))
 	}
 	return b.String()
 }
 
-func planText(p planner.Plan) string {
+func planText(p planner.Plan, color bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Plan %s\nExpires: %s\nSupport: %s\n", p.PlanID, p.ExpiresAt.Format(time.RFC3339), p.Support)
 	exec := 0
 	for _, a := range p.Actions {
 		kind := "manual"
+		icon := "📎"
 		if a.ChangesHost && !a.Manual {
 			kind = "apply"
+			icon = "🛠️"
 			exec++
 		}
-		fmt.Fprintf(&b, "- %s %s %s\n", kind, a.RuleID, a.Summary)
+		if !color {
+			fmt.Fprintf(&b, "- %s %s %s\n", kind, a.RuleID, a.Summary)
+			continue
+		}
+		fmt.Fprintf(&b, "%s  %s  %s  %s\n", icon, kind, a.RuleID, a.Summary)
 	}
 	fmt.Fprintf(&b, "Host-changing actions: %d\n", exec)
 	for _, block := range p.Blockers {
+		if color {
+			fmt.Fprintf(&b, "⛔  Blocker: %s\n", block)
+			continue
+		}
 		fmt.Fprintf(&b, "Blocker: %s\n", block)
 	}
 	return b.String()

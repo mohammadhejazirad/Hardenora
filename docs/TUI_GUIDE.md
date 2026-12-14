@@ -10,8 +10,10 @@ says so.
 Apply in the TUI explains that host changes are done with the root CLI. The
 TUI does not execute them.
 
-`--no-color` or `NO_COLOR` skips styled output. Narrow terminals stack the
-menu above the body.
+The interactive theme uses a dark panel, a gold accent, and one icon on
+every menu row and screen title. The English label stays next to the icon.
+`--no-color` or `NO_COLOR` prints the same screens as ASCII, without icons
+or ANSI color. Narrow terminals stack the menu above the body.
 
 Screens: Overview, Security Audit, Findings, Profiles & Roles, Hardening
 Plan, Apply & Verify, Recovery, Reports & History, SSH, Firewall, Web,
