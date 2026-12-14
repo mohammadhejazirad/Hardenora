@@ -94,6 +94,7 @@ License: Apache-2.0
 BuildArch: ${rpmarch}
 %global debug_package %{nil}
 %global _enable_debug_package 0
+%global __os_install_post %{nil}
 
 %description
 Installs the binary only. Does not change SSH, firewall, packages, or services.
@@ -105,7 +106,19 @@ install -m 0755 ${bin} %{buildroot}/usr/local/bin/hardenora
 %files
 /usr/local/bin/hardenora
 EOF
-    rpmbuild --target "$rpmarch" --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"
+    # An amd64 runner does not list aarch64 as a build target. The extra
+    # rpmrc only lets rpmbuild pack the already-built binary.
+    rc=$(mktemp)
+    cat > "$rc" <<'EOF'
+arch_canon: aarch64: aarch64 19
+archcolor: aarch64 2
+optflags: aarch64 -O2 -g
+arch_compat: aarch64: aarch64
+buildarchtranslate: aarch64: aarch64
+buildarch_compat: aarch64: aarch64
+EOF
+    rpmbuild --rcfile "/usr/lib/rpm/rpmrc:${rc}" --target "${rpmarch}-linux" --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"
+    rm -f "$rc"
     find "$top/RPMS" -name '*.rpm' -exec cp {} "$dist/" \;
     rm -rf "$top"
   elif [ "${HARDENORA_REQUIRE_RPM:-}" = "1" ]; then
