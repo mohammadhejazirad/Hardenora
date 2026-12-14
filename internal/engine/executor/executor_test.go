@@ -138,6 +138,118 @@ func TestSymlinkTargetIsRefused(t *testing.T) {
 	}
 }
 
+func TestRollbackRestoresPreviousBytes(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/os-release"), "ID=ubuntu\nVERSION_ID=24.04\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/randomize_va_space"), "0\n")
+	managed := filepath.Join(root, "etc/sysctl.d/99-hardenora.conf")
+	write(t, managed, "kernel.randomize_va_space = 0\n")
+	proc := filepath.Join(root, "proc/sys/kernel/randomize_va_space")
+	fake := sysctlFake(proc)
+	svc := app.Service{FS: fsys.RootFS{Root: root}, Run: fake, EUID: 0, StateDir: filepath.Join(root, "state")}
+	sel, _ := policy.Builtin("balanced", nil)
+	plan, _, err := svc.Plan(context.Background(), sel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "plan.json")
+	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Apply(context.Background(), path, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rolled, err := svc.Rollback(context.Background(), res.Record.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rolled.Status != txn.RolledBack {
+		t.Fatalf("%s %s", rolled.Status, rolled.Error)
+	}
+	body, err := os.ReadFile(managed)
+	if err != nil || string(body) != "kernel.randomize_va_space = 0\n" {
+		t.Fatalf("restored %q %v", body, err)
+	}
+}
+
+func TestRollbackRefusesExternalDrift(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/os-release"), "ID=ubuntu\nVERSION_ID=24.04\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/randomize_va_space"), "0\n")
+	if err := os.MkdirAll(filepath.Join(root, "etc/sysctl.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	proc := filepath.Join(root, "proc/sys/kernel/randomize_va_space")
+	svc := app.Service{FS: fsys.RootFS{Root: root}, Run: sysctlFake(proc), EUID: 0, StateDir: filepath.Join(root, "state")}
+	sel, _ := policy.Builtin("balanced", nil)
+	plan, _, err := svc.Plan(context.Background(), sel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "plan.json")
+	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Apply(context.Background(), path, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf"), []byte("edited\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rolled, err := svc.Rollback(context.Background(), res.Record.ID, false)
+	if err == nil || rolled.Status != txn.RecoveryRequired {
+		t.Fatalf("status %s err %v", rolled.Status, err)
+	}
+}
+
+func TestValidationFailureRollsBackNewFile(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/os-release"), "ID=ubuntu\nVERSION_ID=24.04\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/randomize_va_space"), "0\n")
+	if err := os.MkdirAll(filepath.Join(root, "etc/sysctl.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := &runner.Fake{
+		Paths: map[string]string{"sysctl": "/usr/sbin/sysctl"},
+		Out:   map[string]runner.Result{"sysctl -p " + action.ManagedSysctlPath: {}},
+	}
+	svc := app.Service{FS: fsys.RootFS{Root: root}, Run: fake, EUID: 0, StateDir: filepath.Join(root, "state")}
+	sel, _ := policy.Builtin("balanced", nil)
+	plan, _, err := svc.Plan(context.Background(), sel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "plan.json")
+	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Apply(context.Background(), path, false, true)
+	if err == nil {
+		t.Fatal("validation failure was reported as success")
+	}
+	if res.Record.Status != txn.RolledBack {
+		t.Fatalf("status %s %s", res.Record.Status, res.Record.Error)
+	}
+	if _, statErr := os.Stat(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf")); !os.IsNotExist(statErr) {
+		t.Fatal("rolled-back file still exists")
+	}
+}
+
+func sysctlFake(proc string) *runner.Fake {
+	return &runner.Fake{
+		Paths: map[string]string{"sysctl": "/usr/sbin/sysctl"},
+		Out:   map[string]runner.Result{"sysctl -p " + action.ManagedSysctlPath: {}},
+		Hook: func(name string, args []string) error {
+			if name == "sysctl" && len(args) == 2 && args[0] == "-p" {
+				return os.WriteFile(proc, []byte("2\n"), 0o644)
+			}
+			return nil
+		},
+	}
+}
+
 func write(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

@@ -10,7 +10,7 @@ The phases below match the owner's mission. Status is for 0.5.0-alpha on
 | 03 Inventory | Implemented and used by doctor |
 | 04 CLI and TUI | Implemented. TUI does not apply. |
 | 05 Audit engine | Implemented |
-| 06 Policy and rules | 75 rules, typed policy |
+| 06 Policy and rules | 79 rules, typed policy |
 | 07 Findings and reporting | JSON, text, HTML |
 | 08 Planner | Implemented. Full re-audit required at apply |
 | 09 Executor | One allowlisted handler |
@@ -24,7 +24,7 @@ The phases below match the owner's mission. Status is for 0.5.0-alpha on
 | 17 Offline | Default offline. Opt-in TLS dial |
 | 18 Multi-distro adapters | Classification only. No Verified adapter |
 | 19 TUI/CLI integration | Shared service |
-| 20 Automated tests | Unit, one race run, short fuzz. See status file |
+| 20 Automated tests | Unit, race, fuzz, rollback/drift/reporting/install script. See status file |
 | 21 VM tests | Blocked. No disposable VM in this session |
 | 22 Performance | One fixture benchmark recorded in the status file |
 | 23 Supply chain | `go.sum` present. govulncheck result is in the status file |

@@ -34,18 +34,19 @@ The host identified itself as a laptop (`Victus by HP Laptop 16-d1xxx`).
 
 ## Rules
 
-`hardenora rules list --format json` returned 75 rules:
+`hardenora rules list --format json` on the rebuilt amd64 binary returned 79 rules:
 
 | Remediation field | Count |
 |---|---|
-| unset (audit / default manual plan, no host change) | 65 |
+| unset (audit or default manual plan, no host change) | 66 |
 | low_risk (allowlisted sysctl) | 7 |
+| manual | 4 |
 | guarded (SSH, not applied) | 2 |
-| manual | 1 |
 
 One executor handler can change the host: `sysctl_dropin` for
-`/etc/sysctl.d/99-hardenora.conf`. Rollback of that file was tested when the
-file was created by the test and did not exist before.
+`/etc/sysctl.d/99-hardenora.conf`. Rollback was tested for a new file, for
+restoring the previous bytes, for an external edit (refused), and for a
+failed post-apply validation. None of those tests used `/`.
 
 ## Last successful build
 
@@ -54,9 +55,9 @@ Toolchain `go1.26.10` (`toolchain` in `go.mod`; language line `go 1.26.8`).
 
 - `bin/hardenora`: ELF amd64, statically linked, `go version -m` reports `go1.26.10`
 - `bin/hardenora-linux-arm64`: ELF arm64, statically linked, not executed
-- Checksums in `dist/SHA256SUMS`:
-  - amd64 `d3cb19fa35951a6712d03ece461847eb8429ccbaf8be6678c244c266354bb2fb`
-  - arm64 `f0e20028ae6038b83fefa98424133e27ff2f160bf7acabb5be62ae88bcd9f7ed`
+- Checksums in `dist/SHA256SUMS` after the rule increment:
+  - amd64 `32d780a4c3acb6294c9c173da1a9727b17208251d4fb0b908058e021a80a1600`
+  - arm64 `ab4dcf7a9c3eee5a0752bd216779788a9e2a256a111d0901eb124ee00782bf32`
 
 ## Last tests
 
@@ -70,6 +71,11 @@ On `go1.26.10`:
 - Benchmark `BenchmarkAuditFixture` on that same go1.26.8 run, 12th Gen
   Intel i7-12700H: `354` iterations, `643468 ns/op`, `169441 B/op`,
   `1870 allocs/op`.
+- `go test ./...` and `go vet ./...` passed again on go1.26.10 after the
+  2026-12-14 continuation: PAM, SSH key exchange, logrotate, and fail2ban
+  audit rules; rollback restore and external-drift tests; validation
+  rollback; report redaction; symlink write refusal; install/uninstall
+  script tests. `scripts/sbom.sh` wrote `dist/sbom.json` with 38 modules.
 - Short fuzz, each limited to 3 seconds of fuzzing, then all exited 0. Workers
   sat idle for several seconds while shutting down; that was not a crash.
   - `FuzzParseOSRelease`: 529908 executions, pass

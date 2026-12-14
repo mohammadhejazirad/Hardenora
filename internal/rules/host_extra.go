@@ -18,7 +18,7 @@ func hostExtraRules() []Rule {
 	return []Rule{
 		fsSticky(), fsWorld(), fsSUID(), bootInit(), bootLoader(),
 		pkgManager(), pkgTrust(), pkgFreshness(), macState(),
-		logJournal(), logPerms(), logAuditd(), svcLegacy(), svcExposure(),
+		logJournal(), logPerms(), logAuditd(), logRotate(), svcLegacy(), svcExposure(), svcFail2ban(),
 		cryptoKeys(), cryptoCerts(), intAide(), bakEvidence(),
 	}
 }
@@ -700,6 +700,60 @@ func bakEvidence() Rule {
 		}
 		f := skeleton(m, finding.StatusPass)
 		f.Evidence = []finding.Evidence{{Observed: "found " + strings.Join(found, ","), Detail: "presence is not a successful restore test"}}
+		return f
+	}}
+}
+
+func logRotate() Rule {
+	m := Meta{ID: "LOG-004", Title: "Log rotation configuration", Category: "logging",
+		Severity: finding.Low, ChangeRisk: finding.RiskModerate,
+		Rationale:  "Without rotation, logs can fill the disk or be deleted by hand.",
+		Impact:     "Log files are not deleted, truncated, or rotated by Hardenora.",
+		References: []finding.Reference{ref("logrotate", "https://man7.org/linux/man-pages/man8/logrotate.8.html")}}
+	return fnRule{meta: m, audit: func(_ context.Context, v hostview.View) finding.Finding {
+		if _, err := v.Lstat("/etc/logrotate.conf"); err == nil {
+			f := skeleton(m, finding.StatusPass)
+			f.Evidence = []finding.Evidence{{Observed: "/etc/logrotate.conf is present", Detail: "presence is not proof that rotation succeeds"}}
+			return f
+		}
+		if _, err := v.Lstat("/etc/logrotate.d"); err == nil {
+			f := skeleton(m, finding.StatusPass)
+			f.Evidence = []finding.Evidence{{Observed: "/etc/logrotate.d is present"}}
+			return f
+		}
+		if _, err := v.Lstat("/var/log"); err != nil {
+			f := skeleton(m, finding.StatusUnknown)
+			f.Evidence = []finding.Evidence{{Detail: "neither logrotate nor /var/log was visible"}}
+			return f
+		}
+		f := skeleton(m, finding.StatusWarning)
+		f.Evidence = []finding.Evidence{{Observed: "/var/log exists and logrotate configuration was not found"}}
+		f.ManualSteps = "Add rotation without deleting existing logs."
+		return f
+	}}
+}
+
+func svcFail2ban() Rule {
+	m := Meta{ID: "SVC-003", Title: "Fail2ban presence", Category: "services",
+		Severity: finding.Low, ChangeRisk: finding.RiskHigh,
+		Rationale:   "A repeated-login defense can reduce guessing. Installing or banning from this tool can lock out the administrator.",
+		Impact:      "Fail2ban is not installed, enabled, or asked to ban any address.",
+		Remediation: "manual",
+		References:  []finding.Reference{ref("Fail2ban", "https://github.com/fail2ban/fail2ban")}}
+	return fnRule{meta: m, audit: func(_ context.Context, v hostview.View) finding.Finding {
+		if v.HasTool("fail2ban-client") {
+			f := skeleton(m, finding.StatusPass)
+			f.Evidence = []finding.Evidence{{Observed: "fail2ban-client is installed", Detail: "jails were not queried or changed"}}
+			return f
+		}
+		if !sshPresent(v) {
+			f := skeleton(m, finding.StatusNotApplicable)
+			f.Evidence = []finding.Evidence{{Detail: "OpenSSH was not detected and fail2ban is not installed"}}
+			return f
+		}
+		f := skeleton(m, finding.StatusWarning)
+		f.Evidence = []finding.Evidence{{Observed: "fail2ban-client is not installed"}}
+		f.ManualSteps = "Install and allowlist the administrator only as a separate change. Hardenora will not ban addresses."
 		return f
 	}}
 }

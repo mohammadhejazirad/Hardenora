@@ -27,7 +27,8 @@ if [ "$os" != "Linux" ]; then
   exit 1
 fi
 
-if ! head -c 4 "$SRC" | grep -q $'\x7fELF'; then
+magic=$(od -An -t x1 -N 4 "$SRC" | tr -d ' \n')
+if [ "$magic" != "7f454c46" ]; then
   echo "file is not an ELF executable: $SRC" >&2
   exit 1
 fi

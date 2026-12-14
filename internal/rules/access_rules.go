@@ -12,7 +12,7 @@ import (
 func accessRules() []Rule {
 	return []Rule{
 		sshRoot(), sshPassword(), sshConfigPerms(), sshHostKeys(), sshMaxAuth(),
-		sshX11(), sshEffective(), sshSocket(),
+		sshX11(), sshEffective(), sshSocket(), sshKex(),
 		fwBackend(), fwPolicy(), fwDocker(), fwIPv6(),
 		netDBListeners(), netForward(), netRPFilter(), netDNS(), netIPv6(),
 	}
@@ -568,6 +568,52 @@ func netIPv6() Rule {
 			state = "disabled"
 		}
 		f.Evidence = []finding.Evidence{{Observed: "IPv6 " + state, Detail: "informational only"}}
+		return f
+	}}
+}
+
+func sshKex() Rule {
+	m := Meta{
+		ID: "SSH-009", Title: "Deprecated SSH key exchange", Category: "ssh",
+		Severity: finding.Medium, ChangeRisk: finding.RiskHigh,
+		Rationale:   "diffie-hellman-group1-sha1 and group14-sha1 are obsolete key-exchange methods.",
+		Impact:      "The SSH configuration is not changed. Removing an algorithm can disconnect older clients.",
+		Remediation: "manual",
+		References:  []finding.Reference{ref("sshd_config", "https://man.openbsd.org/sshd_config")},
+	}
+	return fnRule{meta: m, applies: sshApplies, audit: func(ctx context.Context, v hostview.View) finding.Finding {
+		if !v.HasTool("sshd") {
+			f := skeleton(m, finding.StatusUnknown)
+			f.Evidence = []finding.Evidence{{Detail: "sshd -T is unavailable, so key exchange was not treated as a pass"}}
+			return f
+		}
+		res, err := v.Command(ctx, "sshd", "-T")
+		if err != nil {
+			f := skeleton(m, finding.StatusUnknown)
+			f.Evidence = []finding.Evidence{{Detail: "sshd -T failed"}}
+			return f
+		}
+		eff := ParseSSHDEffective(res.Stdout)
+		kex := strings.ToLower(eff["kexalgorithms"])
+		if kex == "" {
+			f := skeleton(m, finding.StatusUnknown)
+			f.Evidence = []finding.Evidence{{Detail: "sshd -T did not report kexalgorithms"}}
+			return f
+		}
+		var bad []string
+		for _, name := range []string{"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1"} {
+			if strings.Contains(kex, name) {
+				bad = append(bad, name)
+			}
+		}
+		if len(bad) == 0 {
+			f := skeleton(m, finding.StatusPass)
+			f.Evidence = []finding.Evidence{{Observed: "deprecated diffie-hellman SHA-1 methods were not listed", Detail: "sshd -T"}}
+			return f
+		}
+		f := skeleton(m, finding.StatusWarning)
+		f.Evidence = []finding.Evidence{{Observed: strings.Join(bad, ","), Expected: "absent from kexalgorithms", Detail: "sshd -T"}}
+		f.ManualSteps = sshGuardText
 		return f
 	}}
 }

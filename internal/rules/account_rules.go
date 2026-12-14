@@ -10,7 +10,7 @@ import (
 )
 
 func accountRules() []Rule {
-	return []Rule{accUID0(), accDupUID(), accDupGID(), accShadow(), accSudo(), accHomes(), accPerms()}
+	return []Rule{accUID0(), accDupUID(), accDupGID(), accShadow(), accSudo(), accHomes(), accPerms(), accPAM()}
 }
 
 func accUID0() Rule {
@@ -324,4 +324,50 @@ func duplicates(m Meta, entries []PasswdEntry, _ bool) finding.Finding {
 	f := skeleton(m, finding.StatusFail)
 	f.Evidence = []finding.Evidence{{Observed: strings.Join(dups, " ")}}
 	return f
+}
+
+func accPAM() Rule {
+	m := Meta{
+		ID: "ACC-008", Title: "PAM nullok", Category: "accounts",
+		Severity: finding.High, ChangeRisk: finding.RiskHigh,
+		Rationale:   "nullok lets an account authenticate when the password field is empty.",
+		Impact:      "PAM stacks are not edited. Changing them can lock every login, including the console.",
+		Remediation: "manual",
+		References:  []finding.Reference{ref("pam_unix", "https://man7.org/linux/man-pages/man8/pam_unix.8.html")},
+	}
+	files := []string{
+		"/etc/pam.d/common-password", "/etc/pam.d/common-auth",
+		"/etc/pam.d/system-auth", "/etc/pam.d/password-auth",
+	}
+	return fnRule{meta: m, audit: func(_ context.Context, v hostview.View) finding.Finding {
+		seen := 0
+		var hits []string
+		for _, path := range files {
+			b, err := v.Read(path)
+			if err != nil {
+				continue
+			}
+			seen++
+			for _, line := range strings.Fields(string(b)) {
+				if line == "nullok" || strings.HasPrefix(line, "nullok=") {
+					hits = append(hits, path)
+					break
+				}
+			}
+		}
+		if seen == 0 {
+			f := skeleton(m, finding.StatusNotApplicable)
+			f.Evidence = []finding.Evidence{{Detail: "no common PAM password stack was found"}}
+			return f
+		}
+		if len(hits) == 0 {
+			f := skeleton(m, finding.StatusPass)
+			f.Evidence = []finding.Evidence{{Observed: "nullok was not found in the common PAM stacks"}}
+			return f
+		}
+		f := skeleton(m, finding.StatusFail)
+		f.Evidence = []finding.Evidence{{Observed: "nullok in " + strings.Join(hits, ", "), Expected: "no nullok"}}
+		f.ManualSteps = "Remove nullok only from a console session that can still log in if PAM rejects the change."
+		return f
+	}}
 }

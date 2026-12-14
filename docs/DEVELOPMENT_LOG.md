@@ -16,5 +16,16 @@ coverage with `-coverpkg=./...` was 44.4% on the previous toolchain.
 amd64 and arm64 static binaries were built. The arm64 binary was not run.
 No VM tests were run. Apply was not run on `/`.
 
-خلاصه برای مالک: برنامه ممیزی واقعی دارد و فقط یک تغییر کم‌ریسک sysctl را
-برمی‌گرداند. نسخه پایدار نیست و هیچ توزیعی تأییدشده اعلام نشده است.
+## 2026-12-14 later
+
+Continued from the recorded status without treating the earlier report as
+proof. Added audit-only rules ACC-008, SSH-009, LOG-004, and SVC-003.
+Fixed the install script ELF check so it works with `/bin/sh`. Tested
+rollback of an existing sysctl file, refusal after external edits, and
+rollback when post-apply validation fails. Generated `dist/sbom.json`.
+`go test ./...` and `go vet ./...` passed on go1.26.10. VM, watchdog, and
+stable release remain blocked.
+
+ادامه: چهار قاعده ممیزی جدید بدون تغییر میزبان اضافه شد. بازگشت فایل موجود،
+رد rollback پس از ویرایش بیرونی، و شکست اعتبارسنجی تست شدند. نسخه همچنان
+0.5.0-alpha است.
