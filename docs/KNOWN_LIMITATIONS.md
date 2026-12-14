@@ -11,6 +11,9 @@
   extended attributes, or security labels. Reboot persistence was not tested.
 - GitHub Actions run 49338680822 was reported as a successful build and test.
   That workflow was not re-executed from this workspace.
+- No stable GitHub Release exists. The release workflow refuses to publish
+  until `HARDENORA_SIGNING_KEY` and `scripts/trust/release-public-key.pem`
+  are both present. rpmbuild is not installed on this machine.
 - TUI cancellation does not abort the in-flight read. It discards a late result.
 - `nginx -t` and `apachectl` are not run, because they can write logs.
 - SUID discovery is capped. Laravel discovery does not walk `/home` by default

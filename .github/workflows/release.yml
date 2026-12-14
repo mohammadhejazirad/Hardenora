@@ -1,0 +1,155 @@
+name: release
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hardenora-release
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      version: ${{ steps.plan.outputs.version }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+      - name: Setup Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: "1.26.10"
+      - name: Validate version
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          sh scripts/semver.sh valid "$version"
+          go test ./internal/version -count=1
+      - name: Format
+        run: test -z "$(gofmt -l ./cmd ./internal)"
+      - name: Vet
+        run: go vet ./...
+      - name: Test
+        run: go test ./...
+      - name: Race
+        run: go test -race ./...
+      - name: Module verification
+        run: go mod verify
+      - name: License notices
+        run: sh scripts/check-licenses.sh
+      - name: Secret scan
+        run: sh scripts/scan-secrets.sh
+      - name: ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          shellcheck scripts/*.sh
+      - name: Workflow syntax
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.8
+          "$(go env GOPATH)/bin/actionlint"
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          "$(go env GOPATH)/bin/govulncheck" ./...
+      - name: gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.22.10
+          # G304 flags every operator-selected path. Those paths are checked
+          # by the callers. G302 treats directory mode 0700 as a file mode.
+          # G104 is an ignored Close after a write error that is already returned.
+          "$(go env GOPATH)/bin/gosec" -exclude G104,G302,G304 -quiet ./...
+      - name: Decide whether this commit still needs a release
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          if [ "${{ github.ref_type }}" = "tag" ] && [ "${{ github.ref_name }}" != "v$version" ]; then
+            echo "tag ${{ github.ref_name }} does not match VERSION v$version" >&2
+            exit 1
+          fi
+          if sh scripts/semver.sh stable "$version"; then
+            if [ "${{ vars.HARDENORA_STABLE_APPROVED }}" != "true" ]; then
+              echo "stable release refused: VM and recovery gates are not approved" >&2
+              exit 1
+            fi
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+          if gh release view "v$version" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: gates
+    if: needs.gates.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Setup Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # v6.4.0
+        with:
+          go-version: "1.26.10"
+      - name: Require the trusted public key
+        run: |
+          test -f scripts/trust/release-public-key.pem
+          grep -q "BEGIN PUBLIC KEY" scripts/trust/release-public-key.pem
+      - name: Require the signing secret
+        env:
+          HARDENORA_SIGNING_KEY: ${{ secrets.HARDENORA_SIGNING_KEY }}
+        run: |
+          if [ -z "$HARDENORA_SIGNING_KEY" ]; then
+            echo "HARDENORA_SIGNING_KEY is not configured; refusing to publish" >&2
+            exit 2
+          fi
+      - name: Install rpm tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+      - name: Package and sign
+        env:
+          HARDENORA_SIGNING_KEY: ${{ secrets.HARDENORA_SIGNING_KEY }}
+          HARDENORA_REQUIRE_RPM: "1"
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: sh scripts/package-release.sh
+      - name: Publish one release for this version
+        id: meta
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.gates.outputs.version }}
+          PRERELEASE: ${{ needs.gates.outputs.prerelease }}
+        run: |
+          test -n "$VERSION"
+          if gh release view "v$VERSION" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            echo "release v$VERSION already exists; not replacing it" >&2
+            exit 1
+          fi
+          args="--target ${{ github.sha }} --title v$VERSION --notes-file dist/release-notes.md"
+          if [ "$PRERELEASE" = "true" ]; then
+            args="$args --prerelease"
+          fi
+          # shellcheck disable=SC2086
+          gh release create "v$VERSION" --repo "${{ github.repository }}" $args dist/*
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"

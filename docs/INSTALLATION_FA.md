@@ -2,6 +2,17 @@
 
 نصب Hardenora هیچ هاردنینگی انجام نمی‌دهد.
 
+نصب از GitHub Release فقط وقتی انجام می‌شود که کلید عمومی در
+`scripts/trust/release-public-key.pem` باشد و امضای `SHA256SUMS` درست باشد.
+نسخهٔ پایدار هنوز منتشر نشده است. بدون `--channel prerelease` یا `--version`
+نسخهٔ آلفا نصب نمی‌شود. حالت آفلاین به شبکه وصل نمی‌شود:
+
+```bash
+sh scripts/install.sh --offline --bundle ./hardenora-linux-amd64.tar.gz
+```
+
+ساخت محلی، نصب توسعه است و امضای انتشار را بررسی نمی‌کند:
+
 ```bash
 CGO_ENABLED=0 go build -buildvcs=false -trimpath -o bin/hardenora ./cmd/hardenora
 sh scripts/install.sh ./bin/hardenora

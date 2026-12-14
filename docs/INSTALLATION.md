@@ -3,6 +3,23 @@
 Hardenora is a single Linux binary. Installing it does not change SSH,
 firewall, sysctl, or packages.
 
+## Release install
+
+The default installer looks for a stable GitHub Release and verifies
+`SHA256SUMS` with `scripts/trust/release-public-key.pem`. That key is not
+committed yet, and there is no stable release, so the default command stops.
+It does not install `0.5.0-alpha` unless `--channel prerelease` or
+`--version` is set, and it still refuses when the signature cannot be checked.
+
+Offline install does not use the network:
+
+```bash
+sh scripts/install.sh --offline --bundle ./hardenora-linux-amd64.tar.gz
+```
+
+`SHA256SUMS` and `SHA256SUMS.sig` must be in the same directory as the archive.
+The public key is the one next to the `install.sh` you reviewed.
+
 ## From a local build
 
 ```bash

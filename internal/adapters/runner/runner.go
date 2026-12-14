@@ -71,7 +71,8 @@ func (e Exec) Run(ctx context.Context, name string, args ...string) (Result, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, path, args...)
+	// Path comes from LookPath of an allowlisted name. Args are not a shell string.
+	cmd := exec.CommandContext(cctx, path, args...) // #nosec G204 -- allowlisted executable, separate arguments
 	cmd.Env = []string{
 		"PATH=" + safePATH,
 		"LANG=C",

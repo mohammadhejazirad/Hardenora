@@ -54,3 +54,16 @@ disabled.
 ادامه: بازگشت مقدار runtime، حفظ کلیدهای قبلی sysctl، قفل قبل از
 reconcile، و ممنوعیت apply روی ریشه زنده بدون مجوز آزمایشی جداگانه انجام شد.
 نسخه پایدار نیست.
+
+## 2026-12-14 release tooling
+
+Added VERSION as the version source, an Ed25519 signing script that exits
+when the key is missing, an installer that will not select an alpha release
+by default, and `.github/workflows/release.yml`. A local signed package
+build produced amd64 and arm64 archives and deb packages. The amd64 binary
+was executed. The arm64 binary was not. rpmbuild is not installed here, so
+no rpm was produced. No GitHub Release was created. The trusted public key
+is not in the repository.
+
+ابزار انتشار و نصب‌کننده اضافه شد. بدون کلید امضا و بدون انتشار پایدار،
+نصب پیش‌فرض متوقف می‌شود. بستهٔ RPM روی این ماشین ساخته نشد.

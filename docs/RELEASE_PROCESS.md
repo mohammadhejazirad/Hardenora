@@ -1,7 +1,14 @@
 # Release process
 
-0.5.0-alpha is not a release. A stable tag needs the VM matrix, a reviewed
-rollback on those VMs, and the owner's license confirmation.
+0.5.0-alpha is not a stable release. `.github/workflows/release.yml` can
+publish a pre-release only after the signing secret and
+`scripts/trust/release-public-key.pem` both exist. A version without a
+pre-release suffix is refused unless the repository variable
+`HARDENORA_STABLE_APPROVED` is `true`. That variable is not a substitute for
+the VM gates; do not set it while those gates are open.
+
+The private key is the GitHub Actions secret `HARDENORA_SIGNING_KEY`. It is
+not stored in the repository. An existing release tag is not rebuilt.
 
 When a release is authorized:
 

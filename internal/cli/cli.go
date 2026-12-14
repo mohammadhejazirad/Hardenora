@@ -110,7 +110,7 @@ func newRoot(opt *Options, stdin io.Reader, stdout, stderr io.Writer) *cobra.Com
 	flags := root.PersistentFlags()
 	_ = flags
 
-	root.AddCommand(versionCmd(opt, stdout), doctorCmd(opt, stdout, stderr), auditCmd(opt, stdout), rulesCmd(stdout), profilesCmd(stdout), planCmd(opt, stdout), applyCmd(opt, stdout), confirmCmd(opt, stdout), verifyCmd(opt, stdout), rollbackCmd(opt, stdout), historyCmd(opt, stdout), reportCmd(opt, stdout), configCmd(stdout), policyCmd(stdout))
+	root.AddCommand(versionCmd(opt, stdout), updateCmd(opt, stdout, stderr), doctorCmd(opt, stdout, stderr), auditCmd(opt, stdout), rulesCmd(stdout), profilesCmd(stdout), planCmd(opt, stdout), applyCmd(opt, stdout), confirmCmd(opt, stdout), verifyCmd(opt, stdout), rollbackCmd(opt, stdout), historyCmd(opt, stdout), reportCmd(opt, stdout), configCmd(stdout), policyCmd(stdout))
 	return root
 }
 
@@ -128,7 +128,7 @@ func versionCmd(opt *Options, stdout io.Writer) *cobra.Command {
 			if opt.Format == "json" || flagFormat(cmd) == "json" {
 				return reporting.WriteJSON(stdout, info)
 			}
-			fmt.Fprintf(stdout, "hardenora %s\n", info["version"])
+			fmt.Fprintf(stdout, "hardenora %s\ncommit: %s\nbuilt: %s\ngo: %s\nos/arch: %s/%s\nchannel: %s\n", info["version"], info["commit"], info["date"], info["go"], info["os"], info["arch"], info["channel"])
 			return nil
 		},
 	}
