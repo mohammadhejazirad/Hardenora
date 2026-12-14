@@ -176,7 +176,12 @@ verify_sums() {
     echo "openssl is required to verify the release signature" >&2
     exit 1
   fi
-  sh "$SCRIPT_DIR/verify-release.sh" "$dir" "$PUB"
+  wanted=${2:-}
+  if [ -n "$wanted" ]; then
+    sh "$SCRIPT_DIR/verify-release.sh" "$dir" "$PUB" "$wanted"
+  else
+    sh "$SCRIPT_DIR/verify-release.sh" "$dir" "$PUB"
+  fi
 }
 
 elf_machine() {
@@ -325,8 +330,8 @@ if [ -n "$BUNDLE" ]; then
   fi
   cp "$bundle_dir/SHA256SUMS" "$work/SHA256SUMS"
   cp "$bundle_dir/SHA256SUMS.sig" "$work/SHA256SUMS.sig"
-  verify_sums "$work"
   name=$(basename "$BUNDLE")
+  verify_sums "$work" "$name"
   want_sum=$(awk -v n="$name" '$2 == n { print $1 }' "$work/SHA256SUMS")
   got_sum=$(sha256sum "$work/$name" | awk '{print $1}')
   if [ -z "$want_sum" ] || [ "$want_sum" != "$got_sum" ]; then
@@ -433,7 +438,7 @@ else
     fi
     REQ_VERSION=${pick#v}
   fi
-  verify_sums "$work"
+  verify_sums "$work" "$asset"
   archive="$work/$asset"
 fi
 
