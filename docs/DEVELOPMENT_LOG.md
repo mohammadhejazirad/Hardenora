@@ -29,3 +29,28 @@ stable release remain blocked.
 ادامه: چهار قاعده ممیزی جدید بدون تغییر میزبان اضافه شد. بازگشت فایل موجود،
 رد rollback پس از ویرایش بیرونی، و شکست اعتبارسنجی تست شدند. نسخه همچنان
 0.5.0-alpha است.
+
+## 2026-12-14 remediation
+
+P0 fixes on the 7ccd5ff tree, still `0.5.0-alpha`:
+
+- Shared rollback restores recorded runtime sysctl values and reports
+  `recovery_required` when the backup hash, file drift check, or runtime
+  re-read fails. Automatic rollback uses a context that is not cancelled
+  with the original apply.
+- A second plan keeps allowlisted keys already stored in the managed file
+  and does not replace a higher persisted value with a lower one.
+- Transaction reconcile runs only after the host lock. Transaction IDs must
+  be 16 hex characters. The backup path is rebuilt from that id.
+- Recognized distributions stay `audit_only`. `--experimental` is required
+  and is refused on `/` and inside a container. `--yes` does not grant it.
+- Policy hashes sort roles, categories, remediate ids, exceptions, and scan
+  roots. `audit` and `plan` accept `--policy`. Apply recomputes the hash.
+
+`go test ./...` and `go vet ./...` passed. No apply was run on `/`. No VM,
+reboot, SIGKILL, or arm64 execution was run. SSH and firewall apply stay
+disabled.
+
+ادامه: بازگشت مقدار runtime، حفظ کلیدهای قبلی sysctl، قفل قبل از
+reconcile، و ممنوعیت apply روی ریشه زنده بدون مجوز آزمایشی جداگانه انجام شد.
+نسخه پایدار نیست.

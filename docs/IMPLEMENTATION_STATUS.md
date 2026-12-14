@@ -14,6 +14,12 @@ local evidence only. Phase 27 has not started.
 - `doctor` and `audit` ran read-only on this developer workstation.
 - `plan`, dry-run, apply, and rollback of the sysctl drop-in were tested on
   a temporary directory, not on `/`.
+- Apply on an unverified distribution requires `--experimental` as well as
+  `--yes`. `--experimental` is refused when the filesystem root is `/`.
+- Rollback restores the recorded runtime sysctl values. `rolled_back` is not
+  stored when that restore cannot be checked.
+- A later plan keeps allowlisted keys already present in
+  `99-hardenora.conf` instead of dropping the ones that now pass.
 - CLI help, rules list, policy checksum verification, and a no-color TUI
   render are covered by tests.
 

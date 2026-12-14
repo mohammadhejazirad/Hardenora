@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"hardenora/internal/action"
@@ -58,7 +59,10 @@ func TestLowRiskApplyIsIdempotentAndRollbackRemovesNewFile(t *testing.T) {
 	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Apply(ctx, path, false, true)
+	if _, err := svc.Apply(ctx, app.ApplyRequest{PlanPath: path, Yes: true}); err == nil {
+		t.Fatal("apply without --experimental succeeded")
+	}
+	res, err := svc.Apply(ctx, app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,6 +86,13 @@ func TestLowRiskApplyIsIdempotentAndRollbackRemovesNewFile(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf")); !os.IsNotExist(err) {
 		t.Fatalf("managed file still present: %v", err)
 	}
+	body, err := os.ReadFile(filepath.Join(root, "proc/sys/kernel/randomize_va_space"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(string(body)) != "0" {
+		t.Fatalf("runtime value was not restored: %q", body)
+	}
 }
 
 func TestDryRunDoesNotWrite(t *testing.T) {
@@ -98,7 +109,7 @@ func TestDryRunDoesNotWrite(t *testing.T) {
 	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Apply(context.Background(), path, true, true); err != nil {
+	if _, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Dry: true, Yes: true}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf")); !os.IsNotExist(err) {
@@ -129,7 +140,7 @@ func TestSymlinkTargetIsRefused(t *testing.T) {
 	}
 	path := filepath.Join(root, "plan.json")
 	_ = os.WriteFile(path, mustJSON(t, plan), 0o600)
-	if _, err := svc.Apply(context.Background(), path, false, true); err == nil {
+	if _, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true}); err == nil {
 		t.Fatal("symlink apply succeeded")
 	}
 	b, err := os.ReadFile(outside)
@@ -156,7 +167,7 @@ func TestRollbackRestoresPreviousBytes(t *testing.T) {
 	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Apply(context.Background(), path, false, true)
+	res, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +202,7 @@ func TestRollbackRefusesExternalDrift(t *testing.T) {
 	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Apply(context.Background(), path, false, true)
+	res, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,7 +236,7 @@ func TestValidationFailureRollsBackNewFile(t *testing.T) {
 	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	res, err := svc.Apply(context.Background(), path, false, true)
+	res, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true})
 	if err == nil {
 		t.Fatal("validation failure was reported as success")
 	}
@@ -234,6 +245,92 @@ func TestValidationFailureRollsBackNewFile(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf")); !os.IsNotExist(statErr) {
 		t.Fatal("rolled-back file still exists")
+	}
+}
+
+func TestSecondApplyKeepsPreviousManagedSysctl(t *testing.T) {
+	root := t.TempDir()
+	write(t, filepath.Join(root, "etc/os-release"), "ID=ubuntu\nVERSION_ID=24.04\nPRETTY_NAME=\"Ubuntu 24.04 LTS\"\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/osrelease"), "6.8.0\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/randomize_va_space"), "0\n")
+	write(t, filepath.Join(root, "proc/sys/kernel/kptr_restrict"), "1\n")
+	if err := os.MkdirAll(filepath.Join(root, "etc/sysctl.d"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fake := &runner.Fake{
+		Paths: map[string]string{"sysctl": "/usr/sbin/sysctl"},
+		Out:   map[string]runner.Result{"sysctl -p " + action.ManagedSysctlPath: {}},
+		Hook: func(name string, args []string) error {
+			if name != "sysctl" || len(args) < 2 || args[0] != "-p" {
+				return nil
+			}
+			body, err := os.ReadFile(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf"))
+			if err != nil {
+				return err
+			}
+			for _, line := range strings.Split(string(body), "\n") {
+				key, value, ok := strings.Cut(line, "=")
+				if !ok || strings.HasPrefix(strings.TrimSpace(key), "#") {
+					continue
+				}
+				key = strings.TrimSpace(key)
+				value = strings.TrimSpace(value)
+				proc := filepath.Join(root, "proc/sys", strings.ReplaceAll(key, ".", "/"))
+				if err := os.WriteFile(proc, []byte(value+"\n"), 0o644); err != nil {
+					return err
+				}
+			}
+			return nil
+		},
+	}
+	svc := app.Service{
+		FS:       fsys.RootFS{Root: root},
+		Run:      fake,
+		EUID:     0,
+		StateDir: filepath.Join(root, "state"),
+	}
+	sel, err := policy.Builtin("balanced", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, _, err := svc.Plan(context.Background(), sel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "plan.json")
+	if err := os.WriteFile(path, mustJSON(t, plan), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(root, "proc/sys/kernel/kptr_restrict"), "0\n")
+	second, _, err := svc.Plan(context.Background(), sel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var params map[string]string
+	for _, act := range second.Actions {
+		if act.ID == "SYSCTL-SAFE" {
+			params = act.Params
+		}
+	}
+	if params["kernel.randomize_va_space"] != "2" || params["kernel.kptr_restrict"] != "1" {
+		t.Fatalf("previous managed key was dropped: %#v", params)
+	}
+	if err := os.WriteFile(path, mustJSON(t, second), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Apply(context.Background(), app.ApplyRequest{PlanPath: path, Yes: true, Experimental: true}); err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, "etc/sysctl.d/99-hardenora.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(body)
+	if !strings.Contains(text, "kernel.randomize_va_space = 2") || !strings.Contains(text, "kernel.kptr_restrict = 1") {
+		t.Fatalf("managed file lost a previous value:\n%s", text)
 	}
 }
 

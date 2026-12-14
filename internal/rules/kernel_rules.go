@@ -198,8 +198,8 @@ func RenderSysctl(values map[string]string) (string, error) {
 			return "", fmt.Errorf("sysctl %s is not allowlisted", k)
 		}
 		n, err := strconv.Atoi(v)
-		if err != nil || n != want {
-			return "", fmt.Errorf("sysctl %s value is not the allowlisted value", k)
+		if err != nil || n < want {
+			return "", fmt.Errorf("sysctl %s value is below the allowlisted minimum", k)
 		}
 		keys = append(keys, k)
 	}
@@ -210,4 +210,45 @@ func RenderSysctl(values map[string]string) (string, error) {
 		fmt.Fprintf(&b, "%s = %s\n", k, values[k])
 	}
 	return b.String(), nil
+}
+
+// AllowlistedKey reports whether key is one of the reversible sysctl targets.
+func AllowlistedKey(key string) bool {
+	_, ok := safeSysctl[key]
+	return ok
+}
+
+// ParseManaged keeps allowlisted keys whose persisted value is at least the
+// minimum. Unknown keys and weaker values are ignored.
+func ParseManaged(text string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key = strings.TrimSpace(key)
+		value = strings.TrimSpace(value)
+		want, known := safeSysctl[key]
+		n, err := strconv.Atoi(value)
+		if !known || err != nil || n < want {
+			continue
+		}
+		out[key] = value
+	}
+	return out
+}
+
+// Weaker reports whether next is a lower integer than prev.
+func Weaker(prev, next string) bool {
+	a, errA := strconv.Atoi(prev)
+	b, errB := strconv.Atoi(next)
+	if errA != nil || errB != nil {
+		return true
+	}
+	return b < a
 }

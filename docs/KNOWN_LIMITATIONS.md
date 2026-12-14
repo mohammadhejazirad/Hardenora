@@ -5,7 +5,12 @@
 - Only the allowlisted sysctl drop-in can be applied. SSH, firewall, PAM,
   sudo, packages, services, mounts, MAC, and Docker are not changed.
 - No SSH watchdog unit is installed. Uncertain recovery stays manual.
-- `--yes` cannot force those manual actions.
+- `--yes` cannot force those manual actions and does not enable apply on an
+  unverified distribution. `--experimental` is also refused on the live root.
+- Rollback records mode, owner, and content hashes. It does not record ACLs,
+  extended attributes, or security labels. Reboot persistence was not tested.
+- GitHub Actions run 49338680822 was reported as a successful build and test.
+  That workflow was not re-executed from this workspace.
 - TUI cancellation does not abort the in-flight read. It discards a late result.
 - `nginx -t` and `apachectl` are not run, because they can write logs.
 - SUID discovery is capped. Laravel discovery does not walk `/home` by default
@@ -15,7 +20,6 @@
 - RPM packaging is blocked because `rpmbuild` is not installed. `dpkg-deb`
   is installed, but this workspace filesystem reports directory mode 777 and
   `dpkg-deb` refused to build. No deb was produced.
-- GitHub Actions has not been executed in this workspace.
 - govulncheck v1.11.0 against toolchain go1.26.10 reported no called
   vulnerabilities. Six module findings were not reachable from this code.
   The earlier go1.26.8 scan did call two standard-library issues

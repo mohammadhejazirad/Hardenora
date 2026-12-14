@@ -19,7 +19,7 @@ func TestClassifyUnknownIsNotVerified(t *testing.T) {
 		t.Fatalf("%#v", c)
 	}
 	u := Classify("ubuntu", []string{"debian"}, "24.04")
-	if u.Support == SupportVerified || u.Apply != ApplyLowRisk {
+	if u.Support != SupportExperimental || u.Apply != ApplyAuditOnly {
 		t.Fatalf("ubuntu: %#v", u)
 	}
 	eol := Classify("ubuntu", nil, "16.04")

@@ -83,7 +83,7 @@ func Build(ctx context.Context, view hostview.View, sel policy.Selection, result
 			return Plan{}, err
 		}
 		for _, act := range set.Actions {
-			if act.Handler == action.HandlerSysctl && !act.Manual && sel.AllowsAuto(act.RuleID) && p.ApplyPolicy == platform.ApplyLowRisk {
+			if act.Handler == action.HandlerSysctl && !act.Manual && sel.AllowsAuto(act.RuleID) && lowRiskCandidate(view) {
 				if sysctl == nil {
 					sysctl = map[string]string{}
 				}
@@ -102,6 +102,18 @@ func Build(ctx context.Context, view hostview.View, sel policy.Selection, result
 		}
 	}
 	if len(sysctl) > 0 {
+		if raw, err := view.Read(action.ManagedSysctlPath); err == nil {
+			for key, value := range rules.ParseManaged(string(raw)) {
+				current, ok := sysctl[key]
+				if !ok {
+					sysctl[key] = value
+					continue
+				}
+				if rules.Weaker(value, current) {
+					sysctl[key] = value
+				}
+			}
+		}
 		body, err := rules.RenderSysctl(sysctl)
 		if err != nil {
 			return Plan{}, err
@@ -174,6 +186,20 @@ func HashActions(p Plan) (string, error) {
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:]), nil
+}
+
+// lowRiskCandidate is a recognized family where the reversible sysctl handler
+// may be planned. Apply still requires an explicit experimental opt-in and
+// refuses the live root.
+func lowRiskCandidate(view hostview.View) bool {
+	snap := view.Snap
+	if snap.Container != "" {
+		return false
+	}
+	if snap.ApplyPolicy == platform.ApplyDenied || snap.ApplyPolicy == platform.ApplyImmutable {
+		return false
+	}
+	return snap.Support == platform.SupportExperimental || snap.ApplyPolicy == platform.ApplyLowRisk
 }
 
 // Executable reports whether the plan has a host-changing action.

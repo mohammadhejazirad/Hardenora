@@ -21,22 +21,22 @@ import (
 	"hardenora/internal/engine/txn"
 	"hardenora/internal/exitcode"
 	"hardenora/internal/hostview"
-	"hardenora/internal/platform"
 	"hardenora/internal/rules"
 	"hardenora/internal/security"
 )
 
 // Request is an apply or dry-run.
 type Request struct {
-	Plan     planner.Plan
-	View     hostview.View
-	FS       fsys.RootFS
-	Run      runner.Runner
-	StateDir string
-	EUID     int
-	Now      time.Time
-	DryRun   bool
-	Yes      bool
+	Plan         planner.Plan
+	View         hostview.View
+	FS           fsys.RootFS
+	Run          runner.Runner
+	StateDir     string
+	EUID         int
+	Now          time.Time
+	DryRun       bool
+	Yes          bool
+	Experimental bool
 }
 
 // Result is the journal after the attempt.
@@ -73,8 +73,8 @@ func Apply(ctx context.Context, req Request, supplied *planner.Plan) (Result, er
 		out.DryRun = true
 		return out, nil
 	}
-	if req.View.Snap.ApplyPolicy != platform.ApplyLowRisk {
-		return Result{}, exitcode.New(exitcode.Unsupported, "Apply is disabled for this platform")
+	if err := applyAllowed(req); err != nil {
+		return Result{}, err
 	}
 	if req.FS.Root == "" || req.FS.Root == "/" {
 		if req.EUID != 0 {
@@ -92,14 +92,17 @@ func Apply(ctx context.Context, req Request, supplied *planner.Plan) (Result, er
 		return Result{}, exitcode.New(exitcode.Preflight, "not enough free space for a backup")
 	}
 	store := txn.Store{Dir: req.StateDir}
-	if err := store.Open(); err != nil {
-		return Result{}, err
-	}
 	unlock, err := store.Lock()
 	if err != nil {
 		return Result{}, exitcode.New(exitcode.Busy, "another transaction holds the host lock")
 	}
 	defer unlock()
+	if err := store.Open(); err != nil {
+		return Result{}, err
+	}
+	if err := store.Reconcile(); err != nil {
+		return Result{}, err
+	}
 	if err := preconditionsHold(ctx, req.View, rebuilt); err != nil {
 		return Result{}, exitcode.Wrap(exitcode.Preflight, "preconditions changed since the plan was built", err)
 	}
@@ -121,6 +124,14 @@ func Apply(ctx context.Context, req Request, supplied *planner.Plan) (Result, er
 		_ = store.Save(rec)
 		return Result{Record: rec, Plan: rebuilt}, exitcode.Wrap(exitcode.Preflight, err.Error(), err)
 	}
+	runtimeBefore, err := snapshotRuntime(ctx, req.View, params)
+	if err != nil {
+		rec.Status = txn.Failed
+		rec.Error = err.Error()
+		_ = store.Save(rec)
+		return Result{Record: rec, Plan: rebuilt}, exitcode.Wrap(exitcode.Preflight, "cannot record runtime values for rollback", err)
+	}
+	rec.RuntimeBefore = runtimeBefore
 	before, existed, info, err := readCurrent(req.FS)
 	if err != nil {
 		return Result{}, err
@@ -132,7 +143,10 @@ func Apply(ctx context.Context, req Request, supplied *planner.Plan) (Result, er
 		rec.UID = info.UID
 		rec.GID = info.GID
 	}
-	backup := storePath(store, id, "backup.bin")
+	backup, err := store.BackupFile(id)
+	if err != nil {
+		return Result{}, err
+	}
 	if err := os.WriteFile(backup, before, 0o600); err != nil {
 		return Result{}, err
 	}
@@ -253,14 +267,18 @@ func preconditionsHold(ctx context.Context, view hostview.View, p planner.Plan) 
 		if act.Handler != action.HandlerSysctl || act.Manual {
 			continue
 		}
+		pending := 0
 		for key, want := range act.Params {
 			got, err := view.Sysctl(ctx, key)
 			if err != nil {
 				return err
 			}
-			if got == want {
-				return fmt.Errorf("%s already has the desired value; create a new plan", key)
+			if got != want {
+				pending++
 			}
+		}
+		if len(act.Params) > 0 && pending == 0 {
+			return fmt.Errorf("sysctl values already match the plan; create a new plan")
 		}
 	}
 	return nil
@@ -269,50 +287,16 @@ func preconditionsHold(ctx context.Context, view hostview.View, p planner.Plan) 
 func rollback(ctx context.Context, req Request, store txn.Store, rec txn.Record, cause error) (Result, error) {
 	rec.Status = txn.RollingBack
 	rec.Error = cause.Error()
-	_ = store.Save(rec)
-	current, existed, _, err := readCurrent(req.FS)
-	if err != nil {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "rollback could not read the managed file: " + err.Error()
-		_ = store.Save(rec)
-		return Result{Record: rec}, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	if rec.AfterSHA256 != "" && existed && sha(current) != rec.AfterSHA256 && sha(current) != rec.BeforeSHA256 {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "managed file changed outside this transaction; automatic rollback was refused"
-		_ = store.Save(rec)
-		return Result{Record: rec}, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	backup, err := os.ReadFile(rec.BackupPath)
-	if err != nil {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "backup is unreadable"
-		_ = store.Save(rec)
-		return Result{Record: rec}, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	if !rec.Existed {
-		if err := removeFile(req.FS, action.ManagedSysctlPath); err != nil {
-			rec.Status = txn.RecoveryRequired
-			rec.Error = err.Error()
-			_ = store.Save(rec)
-			return Result{Record: rec}, exitcode.New(exitcode.Recovery, rec.Error)
-		}
-	} else if err := req.FS.AtomicWrite(action.ManagedSysctlPath, backup, os.FileMode(rec.Mode)); err != nil {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = err.Error()
-		_ = store.Save(rec)
-		return Result{Record: rec}, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	if req.Run != nil {
-		if _, err := req.Run.LookPath("sysctl"); err == nil {
-			_, _ = req.Run.Run(ctx, "sysctl", "-p", action.ManagedSysctlPath)
-		}
-	}
-	rec.Status = txn.RolledBack
 	if err := store.Save(rec); err != nil {
 		return Result{}, err
 	}
-	return Result{Record: rec}, exitcode.Wrap(exitcode.ApplyRolledBack, "apply failed and rollback restored the managed file", cause)
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	rec, err := Restore(rctx, req.FS, store, rec)
+	if err != nil {
+		return Result{Record: rec}, err
+	}
+	return Result{Record: rec}, exitcode.Wrap(exitcode.ApplyRolledBack, "apply failed and rollback restored the managed file and runtime values", cause)
 }
 
 func removeFile(fs fsys.RootFS, logical string) error {
@@ -340,10 +324,6 @@ func join(root, logical string) (string, error) {
 func sha(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
-}
-
-func storePath(store txn.Store, id, name string) string {
-	return store.Dir + "/transactions/" + id + "/" + name
 }
 
 func freeBytes(path string) (uint64, error) {

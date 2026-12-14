@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -253,11 +254,40 @@ func (s Selection) ExceptionFor(ruleID string) (Exception, bool) {
 
 func (s Selection) hash() string {
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\n%v\n%v\n%s\n", s.Profile, s.Roles, s.Categories, s.Connectivity)
-	for id := range s.Remediate {
+	fmt.Fprintf(h, "profile %s\nconnectivity %s\n", s.Profile, s.Connectivity)
+	roles := append([]string(nil), s.Roles...)
+	cats := append([]string(nil), s.Categories...)
+	roots := append([]string(nil), s.ScanRoots...)
+	sort.Strings(roles)
+	sort.Strings(cats)
+	sort.Strings(roots)
+	for _, role := range roles {
+		fmt.Fprintf(h, "role %s\n", role)
+	}
+	for _, cat := range cats {
+		fmt.Fprintf(h, "category %s\n", cat)
+	}
+	for _, root := range roots {
+		fmt.Fprintf(h, "scan %s\n", root)
+	}
+	ids := make([]string, 0, len(s.Remediate))
+	for id, on := range s.Remediate {
+		if on {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
 		fmt.Fprintf(h, "remediate %s\n", id)
 	}
-	for _, ex := range s.Exceptions {
+	exs := append([]Exception(nil), s.Exceptions...)
+	sort.Slice(exs, func(i, j int) bool {
+		if exs[i].RuleID != exs[j].RuleID {
+			return exs[i].RuleID < exs[j].RuleID
+		}
+		return exs[i].Reason < exs[j].Reason
+	})
+	for _, ex := range exs {
 		fmt.Fprintf(h, "ex %s %s %s\n", ex.RuleID, ex.Expires.UTC().Format(time.RFC3339), ex.Reason)
 	}
 	return hex.EncodeToString(h.Sum(nil))

@@ -79,13 +79,13 @@ func Classify(id string, like []string, version string) Classification {
 	if c.Apply == ApplyDenied || c.Apply == ApplyImmutable {
 		return c
 	}
-	// Low-risk sysctl persistence is experimental on identified systemd-oriented
-	// families. It is not a Verified support claim.
+	// A recognized family is not a license to change the host. Experimental
+	// apply is a separate operator opt-in and is refused on the live root.
 	switch fam {
 	case FamilyDebian, FamilyRHEL, FamilySUSE, FamilyArch:
 		if life == "supported" || life == "extended" || rolling(id) {
 			c.Support = SupportExperimental
-			c.Apply = ApplyLowRisk
+			c.Apply = ApplyAuditOnly
 		}
 	case FamilyAlpine, FamilyGentoo, FamilyVoid:
 		c.Support = SupportAuditOnly

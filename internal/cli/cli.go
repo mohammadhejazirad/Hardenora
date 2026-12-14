@@ -219,7 +219,7 @@ func doctorCmd(opt *Options, stdout, stderr io.Writer) *cobra.Command {
 }
 
 func auditCmd(opt *Options, stdout io.Writer) *cobra.Command {
-	var profile string
+	var profile, policyFile string
 	var roles, categories []string
 	var failOn string
 	cmd := &cobra.Command{
@@ -228,9 +228,9 @@ func auditCmd(opt *Options, stdout io.Writer) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 			defer cancel()
-			sel, err := policy.Builtin(profile, roles)
+			sel, err := loadSelection(profile, roles, policyFile)
 			if err != nil {
-				return exitcode.New(exitcode.Usage, err.Error())
+				return err
 			}
 			res, err := opt.Service.Audit(ctx, sel, categories)
 			if err != nil {
@@ -253,6 +253,7 @@ func auditCmd(opt *Options, stdout io.Writer) *cobra.Command {
 	cmd.Flags().StringSliceVar(&roles, "role", []string{"general"}, "Workload role (repeatable)")
 	cmd.Flags().StringSliceVar(&categories, "category", nil, "Limit to categories")
 	cmd.Flags().StringVar(&failOn, "fail-on", "", "Exit 5 when a finding reaches this severity: critical or high")
+	cmd.Flags().StringVar(&policyFile, "policy", "", "Policy file. When set, it replaces --profile and --role.")
 	return cmd
 }
 
@@ -358,7 +359,7 @@ func profilesCmd(stdout io.Writer) *cobra.Command {
 }
 
 func planCmd(opt *Options, stdout io.Writer) *cobra.Command {
-	var profile, output string
+	var profile, output, policyFile string
 	var roles []string
 	cmd := &cobra.Command{
 		Use:   "plan",
@@ -369,9 +370,9 @@ func planCmd(opt *Options, stdout io.Writer) *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 			defer cancel()
-			sel, err := policy.Builtin(profile, roles)
+			sel, err := loadSelection(profile, roles, policyFile)
 			if err != nil {
-				return exitcode.New(exitcode.Usage, err.Error())
+				return err
 			}
 			p, _, err := opt.Service.Plan(ctx, sel, nil)
 			if err != nil {
@@ -390,12 +391,13 @@ func planCmd(opt *Options, stdout io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&profile, "profile", "balanced", "Security profile")
 	cmd.Flags().StringSliceVar(&roles, "role", []string{"general"}, "Workload role")
 	cmd.Flags().StringVar(&output, "output", "", "Plan JSON path")
+	cmd.Flags().StringVar(&policyFile, "policy", "", "Policy file. When set, it replaces --profile and --role.")
 	return cmd
 }
 
 func applyCmd(opt *Options, stdout io.Writer) *cobra.Command {
-	var plan string
-	var dry, yes bool
+	var plan, policyFile string
+	var dry, yes, experimental bool
 	cmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Apply a previously reviewed low-risk plan",
@@ -405,7 +407,9 @@ func applyCmd(opt *Options, stdout io.Writer) *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), opt.Timeout)
 			defer cancel()
-			res, err := opt.Service.Apply(ctx, plan, dry, yes)
+			res, err := opt.Service.Apply(ctx, app.ApplyRequest{
+				PlanPath: plan, Dry: dry, Yes: yes, Experimental: experimental, PolicyPath: policyFile,
+			})
 			if res.Plan.PlanID != "" && (dry || res.DryRun) {
 				fmt.Fprintf(stdout, "Dry run. No host changes were made. Actions: %d\n", len(res.Plan.Actions))
 			}
@@ -421,7 +425,24 @@ func applyCmd(opt *Options, stdout io.Writer) *cobra.Command {
 	cmd.Flags().StringVar(&plan, "plan", "", "Plan JSON path")
 	cmd.Flags().BoolVar(&dry, "dry-run", false, "Validate only; do not change the host")
 	cmd.Flags().BoolVar(&yes, "yes", false, "Confirm the low-risk plan. This does not bypass SSH or firewall guards.")
+	cmd.Flags().BoolVar(&experimental, "experimental", false, "Allow low-risk apply on an unverified distribution in a disposable root. Refused on the live host.")
+	cmd.Flags().StringVar(&policyFile, "policy", "", "Policy file used to create the plan")
 	return cmd
+}
+
+func loadSelection(profile string, roles []string, policyPath string) (policy.Selection, error) {
+	if policyPath == "" {
+		sel, err := policy.Builtin(profile, roles)
+		if err != nil {
+			return policy.Selection{}, exitcode.New(exitcode.Usage, err.Error())
+		}
+		return sel, nil
+	}
+	sel, err := app.SelectionFromFile(policyPath, time.Now().UTC())
+	if err != nil {
+		return policy.Selection{}, exitcode.Wrap(exitcode.Usage, "policy rejected", err)
+	}
+	return sel, nil
 }
 
 func confirmCmd(opt *Options, stdout io.Writer) *cobra.Command {

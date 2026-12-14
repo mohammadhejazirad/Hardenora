@@ -265,6 +265,46 @@ func (r RootFS) AtomicWrite(logical string, data []byte, mode os.FileMode) error
 	return nil
 }
 
+// WriteInPlace replaces the bytes of an existing regular file without
+// following a symlink. It is used for /proc/sys values, which cannot be
+// replaced with rename.
+func (r RootFS) WriteInPlace(logical string, data []byte) error {
+	if len(data) == 0 || len(data) > 64 {
+		return errors.New("refusing an unexpected in-place write")
+	}
+	logical, err := security.CleanLogical(logical)
+	if err != nil {
+		return err
+	}
+	full, err := security.Join(r.root(), logical)
+	if err != nil {
+		return err
+	}
+	if err := rejectSymlinkParents(r.root(), logical); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(full, os.O_WRONLY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("refusing to write a non-regular file")
+	}
+	n, err := f.Write(data)
+	if err != nil {
+		return err
+	}
+	if err := f.Truncate(int64(n)); err != nil && !errors.Is(err, unix.EINVAL) && !errors.Is(err, unix.ENOTSUP) {
+		return err
+	}
+	return nil
+}
+
 func rejectSymlinkParents(root, logical string) error {
 	logical = filepath.Clean(logical)
 	parts := strings.Split(strings.Trim(logical, "/"), "/")

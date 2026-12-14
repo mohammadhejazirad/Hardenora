@@ -3,8 +3,6 @@ package app
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -22,9 +20,18 @@ import (
 	"hardenora/internal/inventory"
 	"hardenora/internal/policy"
 	"hardenora/internal/rules"
-	"hardenora/internal/security"
 	"hardenora/internal/version"
 )
+
+// ApplyRequest is the operator's apply invocation.
+// Experimental is not implied by Yes.
+type ApplyRequest struct {
+	PlanPath     string
+	Dry          bool
+	Yes          bool
+	Experimental bool
+	PolicyPath   string
+}
 
 // Service discovers, audits, plans, and applies through the engines.
 type Service struct {
@@ -123,8 +130,8 @@ func (s Service) Plan(ctx context.Context, sel policy.Selection, categories []st
 }
 
 // Apply loads an untrusted plan, rebuilds it, and applies only when the hashes match.
-func (s Service) Apply(ctx context.Context, planPath string, dry, yes bool) (executor.Result, error) {
-	f, err := os.Open(planPath)
+func (s Service) Apply(ctx context.Context, req ApplyRequest) (executor.Result, error) {
+	f, err := os.Open(req.PlanPath)
 	if err != nil {
 		return executor.Result{}, exitcode.Wrap(exitcode.Usage, "cannot open plan", err)
 	}
@@ -133,9 +140,9 @@ func (s Service) Apply(ctx context.Context, planPath string, dry, yes bool) (exe
 	if err != nil {
 		return executor.Result{}, exitcode.Wrap(exitcode.Usage, "plan is not valid JSON", err)
 	}
-	sel := policy.Selection{Profile: supplied.Profile, Roles: supplied.Roles, Hash: supplied.PolicyHash, Connectivity: "offline"}
-	if sel.Profile == "" {
-		sel.Profile = "balanced"
+	sel, err := s.selectionForApply(supplied, req.PolicyPath)
+	if err != nil {
+		return executor.Result{}, err
 	}
 	v, err := s.view(ctx, sel)
 	if err != nil {
@@ -149,19 +156,60 @@ func (s Service) Apply(ctx context.Context, planPath string, dry, yes bool) (exe
 	if err != nil {
 		return executor.Result{}, err
 	}
-	if fresh.ActionHash != supplied.ActionHash || fresh.Fingerprint != supplied.Fingerprint {
+	if fresh.ActionHash != supplied.ActionHash || fresh.Fingerprint != supplied.Fingerprint || fresh.PolicyHash != supplied.PolicyHash {
 		return executor.Result{}, exitcode.New(exitcode.Preflight, "plan does not match a fresh evaluation of this host")
 	}
 	return executor.Apply(ctx, executor.Request{
 		Plan: fresh, View: v, FS: s.FS, Run: s.Run, StateDir: s.StateDir,
-		EUID: s.EUID, Now: s.now(), DryRun: dry, Yes: yes,
+		EUID: s.EUID, Now: s.now(), DryRun: req.Dry, Yes: req.Yes, Experimental: req.Experimental,
 	}, &supplied)
+}
+
+func (s Service) selectionForApply(supplied planner.Plan, policyPath string) (policy.Selection, error) {
+	var sel policy.Selection
+	var err error
+	if policyPath != "" {
+		f, openErr := os.Open(policyPath)
+		if openErr != nil {
+			return policy.Selection{}, exitcode.Wrap(exitcode.Usage, "cannot open policy", openErr)
+		}
+		defer f.Close()
+		doc, parseErr := policy.Parse(f, rules.IDs())
+		if parseErr != nil {
+			return policy.Selection{}, exitcode.Wrap(exitcode.Usage, "policy rejected", parseErr)
+		}
+		sel = doc.Select(s.now())
+	} else {
+		profile := supplied.Profile
+		if profile == "" {
+			profile = "balanced"
+		}
+		sel, err = policy.Builtin(profile, supplied.Roles)
+		if err != nil {
+			return policy.Selection{}, exitcode.New(exitcode.Usage, err.Error())
+		}
+	}
+	if supplied.Profile != "" && sel.Profile != supplied.Profile {
+		return policy.Selection{}, exitcode.New(exitcode.Preflight, "policy profile does not match the plan")
+	}
+	if sel.Hash != supplied.PolicyHash {
+		return policy.Selection{}, exitcode.New(exitcode.Preflight, "policy hash does not match the plan; pass the same --policy used to create it")
+	}
+	return sel, nil
 }
 
 // Rollback restores a transaction when the managed file still matches this journal.
 func (s Service) Rollback(ctx context.Context, id string, dry bool) (txn.Record, error) {
 	store := txn.Store{Dir: s.StateDir}
+	unlock, err := store.Lock()
+	if err != nil {
+		return txn.Record{}, exitcode.New(exitcode.Busy, "another transaction holds the host lock")
+	}
+	defer unlock()
 	if err := store.Open(); err != nil {
+		return txn.Record{}, err
+	}
+	if err := store.Reconcile(); err != nil {
 		return txn.Record{}, err
 	}
 	rec, err := store.Load(id)
@@ -174,64 +222,13 @@ func (s Service) Rollback(ctx context.Context, id string, dry bool) (txn.Record,
 	if rec.Status != txn.Committed && rec.Status != txn.Failed && rec.Status != txn.RecoveryRequired && rec.Status != txn.AwaitingConfirmation {
 		return rec, exitcode.New(exitcode.Busy, "transaction is not in a rollback-eligible state")
 	}
-	unlock, err := store.Lock()
-	if err != nil {
-		return rec, exitcode.New(exitcode.Busy, "another transaction holds the host lock")
-	}
-	defer unlock()
-	current, err := s.FS.ReadFile(rec.ManagedPath)
-	if err != nil && rec.Existed {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "managed file is not readable"
-		_ = store.Save(rec)
-		return rec, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	if rec.AfterSHA256 != "" && shaOf(current) != rec.AfterSHA256 {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "managed file no longer matches this transaction"
-		_ = store.Save(rec)
-		return rec, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	backup, err := os.ReadFile(rec.BackupPath)
-	if err != nil {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "backup is unreadable"
-		_ = store.Save(rec)
-		return rec, exitcode.New(exitcode.Recovery, rec.Error)
-	}
 	rec.Status = txn.RollingBack
-	_ = store.Save(rec)
-	if !rec.Existed {
-		full, err := security.Join(s.FS.Root, rec.ManagedPath)
-		if err != nil {
-			return rec, err
-		}
-		if err := os.Remove(full); err != nil && !errors.Is(err, os.ErrNotExist) {
-			rec.Status = txn.RecoveryRequired
-			rec.Error = err.Error()
-			_ = store.Save(rec)
-			return rec, exitcode.New(exitcode.Recovery, rec.Error)
-		}
-	} else if err := s.FS.AtomicWrite(rec.ManagedPath, backup, os.FileMode(rec.Mode)); err != nil {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = err.Error()
-		_ = store.Save(rec)
-		return rec, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	restored, err := s.FS.ReadFile(rec.ManagedPath)
-	if rec.Existed && (err != nil || shaOf(restored) != rec.BeforeSHA256) {
-		rec.Status = txn.RecoveryRequired
-		rec.Error = "restored content does not match the backup hash"
-		_ = store.Save(rec)
-		return rec, exitcode.New(exitcode.Recovery, rec.Error)
-	}
-	rec.Status = txn.RolledBack
-	rec.Error = ""
 	if err := store.Save(rec); err != nil {
 		return rec, err
 	}
-	_ = ctx
-	return rec, nil
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return executor.Restore(rctx, s.FS, store, rec)
 }
 
 // Confirm moves a transaction that is waiting for an independent check.
@@ -318,9 +315,4 @@ func SelectionFromFile(path string, now time.Time) (policy.Selection, error) {
 		return policy.Selection{}, err
 	}
 	return doc.Select(now), nil
-}
-
-func shaOf(b []byte) string {
-	sum := sha256.Sum256(b)
-	return hex.EncodeToString(sum[:])
 }

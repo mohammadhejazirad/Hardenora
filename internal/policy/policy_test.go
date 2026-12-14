@@ -51,3 +51,23 @@ func TestStrictDoesNotAutoApply(t *testing.T) {
 		t.Fatal("balanced should allow low-risk rules")
 	}
 }
+
+func TestHashIgnoresMapOrderAndIncludesScanRoots(t *testing.T) {
+	a := Selection{
+		Profile: "custom", Roles: []string{"web", "general"}, Connectivity: "offline",
+		Remediate: map[string]bool{"KRN-002": true, "KRN-001": true},
+		ScanRoots: []string{"/srv", "/var/www"},
+	}
+	b := Selection{
+		Profile: "custom", Roles: []string{"general", "web"}, Connectivity: "offline",
+		Remediate: map[string]bool{"KRN-001": true, "KRN-002": true},
+		ScanRoots: []string{"/var/www", "/srv"},
+	}
+	if a.hash() != b.hash() {
+		t.Fatalf("hash changed with order: %s %s", a.hash(), b.hash())
+	}
+	b.ScanRoots = []string{"/var/www"}
+	if a.hash() == b.hash() {
+		t.Fatal("scan roots were omitted from the policy hash")
+	}
+}
