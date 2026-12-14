@@ -3,10 +3,10 @@
 Official installs verify `SHA256SUMS` with an Ed25519 public key stored at
 `scripts/trust/release-public-key.pem`.
 
-That file is not in the repository yet. Until the project owner generates a
-key, commits the public half, and stores the private half as the GitHub
-Actions secret `HARDENORA_SIGNING_KEY`, the release workflow does not publish
-and `scripts/install.sh` refuses a release install.
+The public key in this directory is the trust root. The private half is only
+the GitHub Actions secret `HARDENORA_SIGNING_KEY`, plus the owner's offline
+copy. Without that secret the release workflow does not publish, and
+`scripts/install.sh` refuses a release install.
 
 Do not commit the private key. Do not download a public key from a release
 asset and treat that download as the trust root. The key users verify with

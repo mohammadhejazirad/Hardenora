@@ -5,7 +5,7 @@
 # binary untouched.
 set -eu
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 REPO="mohammadhejazirad/Hardenora"
 API_BASE=${HARDENORA_RELEASE_API:-https://api.github.com/repos/$REPO/releases}
 PUB="$SCRIPT_DIR/trust/release-public-key.pem"
@@ -277,12 +277,47 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+# A reviewed install.sh keeps its trust root beside the file. A copy piped
+# into a shell has no neighbor files, so the helpers and the public key are
+# loaded from the same git tree as this script. They are not taken from the
+# release archive.
+prepare_trust() {
+  if [ -f "$PUB" ] && [ -f "$SCRIPT_DIR/verify-release.sh" ] && [ -f "$SCRIPT_DIR/semver.sh" ]; then
+    return 0
+  fi
+  case "$(basename "$0")" in
+    install.sh) return 0 ;;
+  esac
+  if [ "$OFFLINE" -eq 1 ]; then
+    echo "offline install needs the public key, verify-release.sh, and semver.sh next to install.sh" >&2
+    exit 2
+  fi
+  raw=${HARDENORA_SCRIPT_BASE:-https://raw.githubusercontent.com/mohammadhejazirad/Hardenora/master/scripts}
+  helper="$work/helpers"
+  mkdir -p "$helper"
+  echo "loading the trust root from the git tree, not from the release archive" >&2
+  fetch "$raw/trust/release-public-key.pem" "$helper/release-public-key.pem" || {
+    echo "could not download the trusted public key" >&2
+    exit 2
+  }
+  fetch "$raw/verify-release.sh" "$helper/verify-release.sh" || exit 1
+  fetch "$raw/semver.sh" "$helper/semver.sh" || exit 1
+  if ! grep -q "BEGIN PUBLIC KEY" "$helper/release-public-key.pem"; then
+    echo "downloaded file is not a public key" >&2
+    exit 2
+  fi
+  chmod 755 "$helper/verify-release.sh" "$helper/semver.sh"
+  SCRIPT_DIR=$helper
+  PUB=$helper/release-public-key.pem
+}
+prepare_trust
+
 if [ -n "$BUNDLE" ]; then
   if [ ! -f "$BUNDLE" ]; then
     echo "bundle not found: $BUNDLE" >&2
     exit 1
   fi
-  bundle_dir=$(CDPATH= cd -- "$(dirname "$BUNDLE")" && pwd)
+  bundle_dir=$(CDPATH='' cd -- "$(dirname "$BUNDLE")" && pwd)
   cp "$BUNDLE" "$work/$(basename "$BUNDLE")"
   if [ ! -f "$bundle_dir/SHA256SUMS" ] || [ ! -f "$bundle_dir/SHA256SUMS.sig" ]; then
     echo "SHA256SUMS and SHA256SUMS.sig must sit next to the bundle" >&2

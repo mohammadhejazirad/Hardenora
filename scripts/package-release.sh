@@ -3,7 +3,7 @@
 # Does not sign unless HARDENORA_SIGNING_KEY is set. Does not publish.
 set -eu
 
-root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 cd "$root"
 version=$(tr -d '[:space:]' < VERSION)
 sh scripts/semver.sh valid "$version"
@@ -105,7 +105,7 @@ install -m 0755 ${bin} %{buildroot}/usr/local/bin/hardenora
 %files
 /usr/local/bin/hardenora
 EOF
-    rpmbuild --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"
+    rpmbuild --target "$rpmarch" --define "_topdir $top" -bb "$top/SPECS/hardenora.spec"
     find "$top/RPMS" -name '*.rpm' -exec cp {} "$dist/" \;
     rm -rf "$top"
   elif [ "${HARDENORA_REQUIRE_RPM:-}" = "1" ]; then
@@ -126,6 +126,7 @@ else
   echo "linux/amd64: not executed on this runner" > "$dist/execution.txt"
 fi
 echo "linux/arm64: ELF machine checked, binary not executed here" >> "$dist/execution.txt"
+rm -rf "$dist/stage"
 
 sh scripts/sbom.sh "$dist/sbom.cdx.json"
 sh scripts/release-notes.sh "$dist/release-notes.md"

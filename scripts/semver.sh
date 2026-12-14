@@ -57,14 +57,14 @@ compare() {
   b=$2
   acore=${a%%-*}
   bcore=${b%%-*}
-  aset=$(IFS=.; set -- $acore; printf '%s %s %s' "$1" "$2" "$3")
-  bset=$(IFS=.; set -- $bcore; printf '%s %s %s' "$1" "$2" "$3")
-  # shellcheck disable=SC2086
-  set -- $aset
-  amaj=$1 amin=$2 apat=$3
-  # shellcheck disable=SC2086
-  set -- $bset
-  bmaj=$1 bmin=$2 bpat=$3
+  amaj=${acore%%.*}
+  rest=${acore#*.}
+  amin=${rest%%.*}
+  apat=${rest#*.}
+  bmaj=${bcore%%.*}
+  rest=${bcore#*.}
+  bmin=${rest%%.*}
+  bpat=${rest#*.}
   if [ "$amaj" -lt "$bmaj" ]; then printf -- '-1\n'; return 0; fi
   if [ "$amaj" -gt "$bmaj" ]; then printf '1\n'; return 0; fi
   if [ "$amin" -lt "$bmin" ]; then printf -- '-1\n'; return 0; fi
@@ -104,8 +104,8 @@ cmp_id() {
     printf '1\n'
     return 1
   fi
-  an=$(printf '%s' "$1" | grep -Eq '^[0-9]+$') && anum=1 || anum=0
-  bn=$(printf '%s' "$2" | grep -Eq '^[0-9]+$') && bnum=1 || bnum=0
+  if printf '%s' "$1" | grep -Eq '^[0-9]+$'; then anum=1; else anum=0; fi
+  if printf '%s' "$2" | grep -Eq '^[0-9]+$'; then bnum=1; else bnum=0; fi
   if [ "$anum" -eq 1 ] && [ "$bnum" -eq 1 ]; then
     if [ "$1" -lt "$2" ]; then printf -- '-1\n'; return 1; fi
     printf '1\n'

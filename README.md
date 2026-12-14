@@ -13,7 +13,18 @@ Architectures packaged: linux/amd64 and linux/arm64. No distribution is Verified
 
 ## Install
 
-There is no stable release yet, and the trusted Ed25519 public key is not in the repository. The commands below are the installer contract. Until a signed stable release exists, the default command stops in English instead of installing an alpha build. Passing `--channel prerelease` is explicit and still refuses to install when the public key or signature is missing.
+Copy this on a Linux server. It downloads the latest signed pre-release from
+GitHub Releases, checks the Ed25519 signature, and installs the binary. It
+does not harden the server. `curl` and `openssl` are required.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/mohammadhejazirad/Hardenora/master/scripts/install.sh | bash -s -- --channel prerelease
+```
+
+That line trusts the current `master` copy of the installer and the public
+key in that same git tree. The signature is still checked before the binary
+is installed. There is no stable release, so the same command without
+`--channel prerelease` stops instead of installing `0.5.0-alpha`.
 
 Review the script, then run it:
 
